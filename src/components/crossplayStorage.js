@@ -74,3 +74,39 @@ export function setReported(game, index, value) {
 export function setMoveWord(game, index, word) {
   return { ...game, moves: game.moves.map((m, i) => (i === index ? { ...m, word } : m)) }
 }
+
+// ── Saved (archived) games ──────────────────────────────────────────────────
+// Reset copies the game here before clearing it, so finished games can be
+// reopened and analyzed later. Newest first, capped at ARCHIVE_MAX.
+
+export const ARCHIVE_KEY = 'crossplayArchive'
+export const ARCHIVE_MAX = 100
+
+export function loadArchive(storage) {
+  let list = null
+  try { list = JSON.parse(storage.getItem(ARCHIVE_KEY)) } catch { list = null }
+  if (!Array.isArray(list)) return []
+  return list.filter(isGame).map(g => ({ ...g, moves: g.moves.filter(isMove) }))
+}
+
+// Save a copy of `game` (only if it has moves). Returns the new archive.
+export function archiveGame(storage, game, now = new Date()) {
+  const list = loadArchive(storage)
+  if (!game.moves.length) return list
+  const entry = { ...game, archivedAt: now.toISOString() }
+  const next = [entry, ...list].slice(0, ARCHIVE_MAX)
+  storage.setItem(ARCHIVE_KEY, JSON.stringify(next))
+  return next
+}
+
+export function removeArchived(storage, index) {
+  const next = loadArchive(storage).filter((_, i) => i !== index)
+  storage.setItem(ARCHIVE_KEY, JSON.stringify(next))
+  return next
+}
+
+// A fresh, editable game (new id) with the archived game's moves and rack.
+export function reopenArchived(entry) {
+  const g = newGame(entry.opponent ?? entry.name)
+  return { ...g, rack: entry.rack, moves: entry.moves }
+}

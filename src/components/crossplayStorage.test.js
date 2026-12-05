@@ -1,5 +1,8 @@
 import { test, expect } from 'bun:test'
-import { newGame, loadGames, saveGames, undoLastMove, setReported, setMoveWord, GAMES_KEY, ACTIVE_KEY } from './crossplayStorage.js'
+import {
+  newGame, loadGames, saveGames, undoLastMove, setReported, setMoveWord, GAMES_KEY, ACTIVE_KEY,
+  loadArchive, archiveGame, removeArchived, reopenArchived, ARCHIVE_KEY, ARCHIVE_MAX,
+} from './crossplayStorage.js'
 
 function memoryStorage(init = {}) {
   const data = { ...init }
@@ -90,4 +93,51 @@ test('setMoveWord replaces the word of a logged play (e.g. marking a blank) and 
   expect(u.moves[1]).toEqual({ player: 'opp', kind: 'play', row: 4, col: 5, dir: 'across', word: 'QuERY', reported: 44 })
   expect(u.moves[0]).toBe(g.moves[0])
   expect(g.moves[1].word).toBe('QUERY')
+})
+
+const someMoves = [{ player: 'me', kind: 'play', row: 7, col: 7, dir: 'across', word: 'CAT' }]
+
+test('archiveGame saves a copy newest-first, skipping empty games', () => {
+  const s = memoryStorage()
+  expect(archiveGame(s, newGame('A'))).toEqual([])
+  expect(s.getItem(ARCHIVE_KEY)).toBe(null)
+  const a = { ...newGame('A'), moves: someMoves, rack: 'XYZ' }
+  const b = { ...newGame('B'), moves: someMoves }
+  archiveGame(s, a, new Date('2026-12-01T00:00:00Z'))
+  archiveGame(s, b, new Date('2026-12-02T00:00:00Z'))
+  const list = loadArchive(s)
+  expect(list.map(g => g.name)).toEqual(['B', 'A'])
+  expect(list[1]).toMatchObject({ rack: 'XYZ', moves: someMoves, archivedAt: '2026-12-01T00:00:00.000Z' })
+})
+
+test('archiving the same game twice (reset, replay, reset) keeps both copies', () => {
+  const s = memoryStorage()
+  const a = { ...newGame('A'), moves: someMoves }
+  archiveGame(s, a, new Date('2026-12-01T00:00:00Z'))
+  archiveGame(s, a, new Date('2026-12-03T00:00:00Z'))
+  expect(loadArchive(s).length).toBe(2)
+})
+
+test('archive is capped', () => {
+  const s = memoryStorage()
+  const a = { ...newGame('A'), moves: someMoves }
+  for (let i = 0; i < ARCHIVE_MAX + 5; i++) archiveGame(s, a, new Date(Date.UTC(2026, 0, 1, 0, 0, i)))
+  expect(loadArchive(s).length).toBe(ARCHIVE_MAX)
+})
+
+test('loadArchive recovers from bad JSON; removeArchived drops by index', () => {
+  expect(loadArchive(memoryStorage({ [ARCHIVE_KEY]: '{bad' }))).toEqual([])
+  const s = memoryStorage()
+  archiveGame(s, { ...newGame('A'), moves: someMoves }, new Date('2026-12-01T00:00:00Z'))
+  archiveGame(s, { ...newGame('B'), moves: someMoves }, new Date('2026-12-02T00:00:00Z'))
+  expect(removeArchived(s, 0).map(g => g.name)).toEqual(['A'])
+  expect(loadArchive(s).map(g => g.name)).toEqual(['A'])
+})
+
+test('reopenArchived makes a new editable game with the same moves', () => {
+  const entry = { ...newGame('A'), moves: someMoves, rack: 'QI', archivedAt: 'x' }
+  const g = reopenArchived(entry)
+  expect(g.id).not.toBe(entry.id)
+  expect(g).toMatchObject({ name: 'A', rack: 'QI', moves: someMoves })
+  expect(g.archivedAt).toBeUndefined()
 })
