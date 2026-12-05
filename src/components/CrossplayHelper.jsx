@@ -4,7 +4,10 @@ import {
   SIZE, RACK_SIZE, BLANK, createLexicon, replay, evaluatePlay, playFromPlacement,
   generateMoves, rankMoves, emptyBoard, applyPlay, blankFixes, unseenTiles, bagCount, overdrawn, formatPlay, tileValue,
 } from '../crossplay/index.js'
-import { newGame, loadGames, saveGames, undoLastMove, setReported as withReportedScore, setMoveWord } from './crossplayStorage.js'
+import {
+  newGame, loadGames, saveGames, undoLastMove, setReported as withReportedScore, setMoveWord,
+  loadArchive, archiveGame, removeArchived, reopenArchived,
+} from './crossplayStorage.js'
 import CrossplayBoard from './CrossplayBoard'
 import ScrabbleTile from './ScrabbleTile'
 import useHoldRepeat from './useHoldRepeat'
@@ -98,12 +101,53 @@ function GamePill({ game, isActive, isPendingDelete, onTap, onLongPress, onConfi
   )
 }
 
+// Saved (archived) games: tap Open to reopen one as a new game tab for analysis.
+function SavedGames({ archive, onOpen, onRemove, onClose }) {
+  const [pending, setPending] = useState(null)
+  const fmt = iso => new Date(iso).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })
+  return (
+    <div className="text-sm border border-gray-300 rounded">
+      <div className="flex items-center justify-between px-2 py-1 bg-gray-100 border-b border-gray-300">
+        <b className="text-xs uppercase tracking-wide text-gray-600">Saved games</b>
+        <button onClick={onClose} aria-label="Close saved games" className="w-6 h-6 text-gray-500">✕</button>
+      </div>
+      <ul className="max-h-60 overflow-y-auto divide-y divide-gray-200">
+        {archive.map((g, i) => {
+          const { totals } = replay(g.moves)
+          return (
+            <li key={`${g.id}-${g.archivedAt}`} className="flex items-center gap-2 px-2 py-1">
+              <span className="flex-1 min-w-0">
+                <span className="font-semibold">vs {g.name}</span>{' '}
+                <span className={totals.me >= totals.opp ? 'text-wordle-green font-bold' : 'text-red-500 font-bold'}>{totals.me}–{totals.opp}</span>
+                <span className="block text-xs text-gray-500">{fmt(g.archivedAt)} · {g.moves.length} moves</span>
+              </span>
+              {pending === i ? (
+                <>
+                  <button onClick={() => { onRemove(i); setPending(null) }} className="px-2 py-0.5 rounded bg-red-500 text-white text-xs font-bold">Delete</button>
+                  <button onClick={() => setPending(null)} className="px-2 py-0.5 rounded bg-gray-200 text-xs font-bold">Cancel</button>
+                </>
+              ) : (
+                <>
+                  <button onClick={() => onOpen(g)} className="px-2 py-0.5 rounded bg-wordle-green text-white text-xs font-bold">Open</button>
+                  <button onClick={() => setPending(i)} aria-label="Delete saved game" className="w-6 h-6 rounded bg-gray-200 text-gray-500 text-xs">✕</button>
+                </>
+              )}
+            </li>
+          )
+        })}
+      </ul>
+    </div>
+  )
+}
+
 export default function CrossplayHelper({ showHelp, resetRef }) {
   // Read storage on every mount, and re-sync when another copy saves or the page
   // comes back on screen (same pattern as LettersHelper).
   const [state, setState] = useState(() => loadGames(localStorage))
+  const [archive, setArchive] = useState(() => loadArchive(localStorage))
+  const [showArchive, setShowArchive] = useState(false)
   useEffect(() => {
-    const resync = () => setState(loadGames(localStorage))
+    const resync = () => { setState(loadGames(localStorage)); setArchive(loadArchive(localStorage)) }
     const onStorage = e => { if (e.key === null || e.key?.startsWith('crossplay')) resync() }
     const onVisible = () => { if (document.visibilityState === 'visible') resync() }
     window.addEventListener('storage', onStorage)
@@ -310,6 +354,17 @@ export default function CrossplayHelper({ showHelp, resetRef }) {
     })
     setPendingDelete(null); stopEditing(); setSelected(null)
   }
+  // Reset: keep a copy in Saved games (if anything was played), then clear.
+  function resetGame() {
+    setArchive(archiveGame(localStorage, game))
+    updateGame(g => ({ ...g, moves: [], rack: '' }))
+    stopEditing(); setSelected(null); setConfirmReset(false)
+  }
+  function openArchived(entry) {
+    const g = reopenArchived(entry)
+    update(s => ({ games: [...s.games, g], activeId: g.id }))
+    setShowArchive(false); stopEditing(); setSelected(null); setPlayerOverride(null)
+  }
   function renameGame(id, name) {
     update(s => ({ ...s, games: s.games.map(g => (g.id === id ? { ...g, name, opponent: name } : g)) }))
     setRenaming(null)
@@ -345,6 +400,12 @@ export default function CrossplayHelper({ showHelp, resetRef }) {
                 onCancelDelete={() => setPendingDelete(null)} />
             )
           ))}
+          {archive.length > 0 && (
+            <button onClick={() => setShowArchive(v => !v)}
+              className={`flex-shrink-0 px-3 h-6 rounded-full text-xs font-semibold select-none ${
+                showArchive ? 'bg-gray-600 text-white' : 'bg-gray-100 text-gray-500 border border-gray-300 active:bg-gray-300'
+              }`}>Saved {archive.length}</button>
+          )}
           {creating ? (
             <input autoFocus value={newName} placeholder="Opponent"
               onChange={e => setNewName(e.target.value)}
@@ -370,19 +431,26 @@ export default function CrossplayHelper({ showHelp, resetRef }) {
               <p>Optionally adjust the score with ▲▼ to what Crossplay showed (hold to repeat); if it differs from the app's score the move gets a ⚠ and the totals use Crossplay's number.</p>
               <p><b>Your rack</b>: tap it and type your tiles (<b>?</b> = blank). The best plays appear below, ranked by score plus how good the tiles you keep are. Tap one to preview it, then <b>Play</b> to log it — then type the tiles you drew.</p>
               <p>Positions: across plays are row-then-column (<b>8H</b>), down plays column-then-row (<b>H8</b>). Underlined letters are blanks.</p>
+              <p><b>Reset</b> saves the game under <b>Saved</b> before clearing it; open a saved game to review it as a new tab.</p>
               <p><b>Blanks:</b> in Crossplay a tile showing <b>0</b> is a blank. Forgot to mark one? Open <b>Moves</b> and tap the word to toggle its tiles, or use the suggested fix when Crossplay's score differs.</p>
             </div>
           )}
 
           {confirmReset && (
             <div className="flex items-center justify-between gap-2 text-sm bg-red-50 border border-red-200 rounded px-2 py-1.5">
-              <span>Clear all moves and the rack of this game?</span>
+              <span>{game.moves.length ? 'Save this game to Saved and start it over?' : 'Clear the rack of this game?'}</span>
               <span className="flex gap-1">
                 <button className="px-2 py-0.5 rounded bg-red-500 text-white text-xs font-bold"
-                  onClick={() => { updateGame(g => ({ ...g, moves: [], rack: '' })); stopEditing(); setSelected(null); setConfirmReset(false) }}>Clear</button>
+                  onClick={resetGame}>{game.moves.length ? 'Save & clear' : 'Clear'}</button>
                 <button className="px-2 py-0.5 rounded bg-gray-200 text-xs font-bold" onClick={() => setConfirmReset(false)}>Cancel</button>
               </span>
             </div>
+          )}
+
+          {showArchive && (
+            <SavedGames archive={archive} onOpen={openArchived}
+              onRemove={i => setArchive(removeArchived(localStorage, i))}
+              onClose={() => setShowArchive(false)} />
           )}
 
           {/* Scores */}
