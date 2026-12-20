@@ -110,3 +110,9 @@ export function reopenArchived(entry) {
   const g = newGame(entry.opponent ?? entry.name)
   return { ...g, rack: entry.rack, moves: entry.moves }
 }
+
+// Fix who made a move: flip move `index` between me and the opponent, or (index null) every move.
+const other = p => (p === 'me' ? 'opp' : 'me')
+export function flipMovePlayer(game, index = null) {
+  return { ...game, moves: game.moves.map((m, i) => (index == null || i === index ? { ...m, player: other(m.player) } : m)) }
+}

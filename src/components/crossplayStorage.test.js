@@ -1,7 +1,7 @@
 import { test, expect } from 'bun:test'
 import {
   newGame, loadGames, saveGames, undoLastMove, setReported, setMoveWord, GAMES_KEY, ACTIVE_KEY,
-  loadArchive, archiveGame, removeArchived, reopenArchived, ARCHIVE_KEY, ARCHIVE_MAX,
+  loadArchive, archiveGame, removeArchived, reopenArchived, ARCHIVE_KEY, ARCHIVE_MAX, flipMovePlayer,
 } from './crossplayStorage.js'
 
 function memoryStorage(init = {}) {
@@ -140,4 +140,18 @@ test('reopenArchived makes a new editable game with the same moves', () => {
   expect(g.id).not.toBe(entry.id)
   expect(g).toMatchObject({ name: 'A', rack: 'QI', moves: someMoves })
   expect(g.archivedAt).toBeUndefined()
+})
+
+test('flipMovePlayer flips one move, or all moves, and the totals follow', async () => {
+  const { replay } = await import('../crossplay/board.js')
+  const g = { ...newGame('Mike Z'), moves: [
+    { player: 'me', kind: 'play', row: 7, col: 7, dir: 'across', word: 'CAT' },
+    { player: 'opp', kind: 'pass' },
+  ] }
+  const one = flipMovePlayer(g, 0)
+  expect(one.moves.map(m => m.player)).toEqual(['opp', 'opp'])
+  expect(g.moves[0].player).toBe('me') // not mutated
+  const { totals } = replay(one.moves)
+  expect(totals).toEqual({ me: 0, opp: replay(g.moves).totals.me })
+  expect(flipMovePlayer(g).moves.map(m => m.player)).toEqual(['opp', 'me'])
 })

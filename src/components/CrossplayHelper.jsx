@@ -6,7 +6,7 @@ import {
 } from '../crossplay/index.js'
 import {
   newGame, loadGames, saveGames, undoLastMove, setReported as withReportedScore, setMoveWord,
-  loadArchive, archiveGame, removeArchived, reopenArchived,
+  loadArchive, archiveGame, removeArchived, reopenArchived, flipMovePlayer,
 } from './crossplayStorage.js'
 import CrossplayBoard from './CrossplayBoard'
 import ScrabbleTile from './ScrabbleTile'
@@ -431,6 +431,7 @@ export default function CrossplayHelper({ showHelp, resetRef }) {
               <p>Optionally adjust the score with ▲▼ to what Crossplay showed (hold to repeat); if it differs from the app's score the move gets a ⚠ and the totals use Crossplay's number.</p>
               <p><b>Your rack</b>: tap it and type your tiles (<b>?</b> = blank). The best plays appear below, ranked by score plus how good the tiles you keep are. Tap one to preview it, then <b>Play</b> to log it — then type the tiles you drew.</p>
               <p>Positions: across plays are row-then-column (<b>8H</b>), down plays column-then-row (<b>H8</b>). Underlined letters are blanks.</p>
+              <p>Wrong player on a move? Open <b>Moves</b> and tap the name to switch it, or <b>⇄ Swap all</b> if every move is the wrong way round.</p>
               <p><b>Reset</b> saves the game under <b>Saved</b> before clearing it; open a saved game to review it as a new tab.</p>
               <p><b>Blanks:</b> in Crossplay a tile showing <b>0</b> is a blank. Forgot to mark one? Open <b>Moves</b> and tap the word to toggle its tiles, or use the suggested fix when Crossplay's score differs.</p>
             </div>
@@ -577,9 +578,16 @@ export default function CrossplayHelper({ showHelp, resetRef }) {
 
           {/* Move log */}
           <div className="border-t border-gray-100 pt-1">
-            <button onClick={() => setShowLog(s => !s)} className="text-xs font-semibold text-gray-500 px-1">
-              {showLog ? '▾' : '▸'} Moves ({game.moves.length})
-            </button>
+            <div className="flex items-center">
+              <button onClick={() => setShowLog(s => !s)} className="text-xs font-semibold text-gray-500 px-1">
+                {showLog ? '▾' : '▸'} Moves ({game.moves.length})
+              </button>
+              {showLog && game.moves.length > 0 && (
+                <button onClick={() => updateGame(g => flipMovePlayer(g))}
+                  title="Every move was attributed to the wrong player: swap them all"
+                  className="ml-auto px-2 h-6 rounded bg-gray-200 text-xs font-semibold active:bg-gray-300">⇄ Swap all</button>
+              )}
+            </div>
             {showLog && (
               <ol className="text-xs mt-1">
                 {game.moves.map((m, i) => {
@@ -588,7 +596,9 @@ export default function CrossplayHelper({ showHelp, resetRef }) {
                   const row = (
                     <li key={i} className={`flex gap-2 px-1 py-0.5 ${i % 2 ? 'bg-gray-50' : ''}`}>
                       <span className="w-5 text-gray-400">{i + 1}</span>
-                      <span className="w-16 truncate">{who}</span>
+                      <button className="w-16 truncate text-left underline decoration-dotted"
+                        title="Tap to switch who made this move"
+                        onClick={() => updateGame(g => flipMovePlayer(g, i))}>{who}</button>
                       {m.kind === 'play'
                         ? <>
                             <button title="Mark blanks" onClick={() => setBlankEdit(blankEdit === i ? null : i)}><Word word={m.word} /></button>
