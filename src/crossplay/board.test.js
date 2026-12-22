@@ -1,5 +1,5 @@
 import { test, expect } from 'bun:test'
-import { emptyBoard, evaluatePlay, playFromPlacement, applyPlay, replay, cellAt, blankFixes } from './board.js'
+import { emptyBoard, evaluatePlay, playFromPlacement, applyPlay, replay, cellAt, blankFixes, shiftFix, shiftMoves } from './board.js'
 import { createLexicon } from './lexicon.js'
 import { formatPlay } from './notation.js'
 import { WORDS } from '../data/words.js'
@@ -119,4 +119,32 @@ test('blankFixes never uses more than the 3 blanks in the game', () => {
   const play = { row: 6, col: 5, dir: 'across', word: 'ZA' }
   expect(evaluatePlay(board, play).ok).toBe(true)
   expect(blankFixes(board, play, evaluatePlay(board, { ...play, word: 'zA' }).score)).toEqual([])
+})
+
+// A real game (vs Mike Z, 2026-12-22) whose first move was logged one column right of
+// where it was played; every later move was then entered relative to it.
+const shiftedGame = [
+  { player: 'me',  kind: 'play', row: 7,  col: 3, dir: 'across', word: 'OBVERT',   reported: 30 },
+  { player: 'opp', kind: 'play', row: 5,  col: 8, dir: 'down',   word: 'JOTAS',    reported: 25 },
+  { player: 'me',  kind: 'play', row: 9,  col: 2, dir: 'across', word: 'hUMANISE', reported: 52 },
+  { player: 'opp', kind: 'play', row: 5,  col: 8, dir: 'across', word: 'JINK',     reported: 30 },
+  { player: 'me',  kind: 'swap' },
+  { player: 'opp', kind: 'play', row: 10, col: 3, dir: 'across', word: 'HUH',      reported: 28 },
+]
+
+test('shiftFix finds the whole-board shift that makes every reported score fit', () => {
+  expect(replay(shiftedGame).results.some(r => r.mismatch)).toBe(true)
+  expect(shiftFix(shiftedGame)).toEqual({ dr: 0, dc: -1 })
+  const fixed = shiftMoves(shiftedGame, 0, -1)
+  const { results } = replay(fixed)
+  expect(results.every(r => !r.mismatch && !r.error)).toBe(true)
+  expect(fixed[0]).toMatchObject({ row: 7, col: 2, word: 'OBVERT' })
+  expect(fixed[4]).toEqual({ player: 'me', kind: 'swap' }) // non-plays untouched
+})
+
+test('shiftFix is null when scores already fit or no shift explains them', () => {
+  expect(shiftFix(shiftMoves(shiftedGame, 0, -1))).toBe(null)
+  expect(shiftFix(shiftedGame.map(({ reported, ...m }) => m))).toBe(null)
+  // A blank-tile mismatch is not a shift.
+  expect(shiftFix([...heronryQuery.slice(0, 1), { ...heronryQuery[1], reported: 44 }])).toBe(null)
 })

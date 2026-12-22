@@ -2,7 +2,7 @@ import { useState, useEffect, useMemo, useRef } from 'react'
 import { WORDS } from '../data/words'
 import {
   SIZE, RACK_SIZE, BLANK, createLexicon, replay, evaluatePlay, playFromPlacement,
-  generateMoves, rankMoves, emptyBoard, applyPlay, blankFixes, unseenTiles, bagCount, overdrawn, formatPlay, tileValue,
+  generateMoves, rankMoves, emptyBoard, applyPlay, blankFixes, shiftFix, shiftMoves, unseenTiles, bagCount, overdrawn, formatPlay, tileValue,
 } from '../crossplay/index.js'
 import {
   newGame, loadGames, saveGames, undoLastMove, setReported as withReportedScore, setMoveWord,
@@ -37,6 +37,14 @@ function removeRackTiles(rack, tiles) {
     if (i >= 0) left.splice(i, 1)
   }
   return left.join('')
+}
+
+// "one column to the left", "two rows down", ...
+function shiftLabel({ dr, dc }) {
+  const n = Math.abs(dr || dc) === 1 ? 'one' : 'two'
+  const unit = dc ? 'column' : 'row'
+  const way = dc < 0 ? 'to the left' : dc > 0 ? 'to the right' : dr < 0 ? 'up' : 'down'
+  return `${n} ${unit}${n === 'one' ? '' : 's'} ${way}`
 }
 
 const playKey = p => `${p.row},${p.col},${p.dir},${p.word}`
@@ -194,6 +202,8 @@ export default function CrossplayHelper({ showHelp, resetRef }) {
 
   const lexicon = useMemo(getLexicon, [])
   const { board, results, totals } = useMemo(() => replay(game.moves), [game.moves])
+  // Whole game off by a square (first move placed wrong)? Offered instead of blank fixes.
+  const shift = useMemo(() => shiftFix(game.moves), [game.moves])
   // boardsBefore[i] = the board just before move i (for blank fixes and editing).
   const boardsBefore = useMemo(() => {
     const out = []
@@ -433,6 +443,7 @@ export default function CrossplayHelper({ showHelp, resetRef }) {
               <p>Positions: across plays are row-then-column (<b>8H</b>), down plays column-then-row (<b>H8</b>). Underlined letters are blanks.</p>
               <p>Wrong player on a move? Open <b>Moves</b> and tap the name to switch it, or <b>⇄ Swap all</b> if every move is the wrong way round.</p>
               <p><b>Reset</b> saves the game under <b>Saved</b> before clearing it; open a saved game to review it as a new tab.</p>
+              <p><b>Whole board off by a square?</b> If the first word was placed one square off, every score disagrees with Crossplay's; once you've entered Crossplay's scores the app offers a <b>Shift</b> fix.</p>
               <p><b>Blanks:</b> in Crossplay a tile showing <b>0</b> is a blank. Forgot to mark one? Open <b>Moves</b> and tap the word to toggle its tiles, or use the suggested fix when Crossplay's score differs.</p>
             </div>
           )}
@@ -460,6 +471,17 @@ export default function CrossplayHelper({ showHelp, resetRef }) {
             <span className="text-xs text-gray-500">bag {bag}</span>
             <span>{game.name} <b className="text-base">{totals.opp}</b></span>
           </div>
+
+          {shift && (
+            <div className="flex items-center gap-2 text-sm bg-amber-50 border border-amber-200 rounded px-2 py-1.5">
+              <span className="text-amber-800">
+                Crossplay's scores all fit if every move is {shiftLabel(shift)}. The first word was
+                probably placed one square off.
+              </span>
+              <button onClick={() => { updateGame(g => ({ ...g, moves: shiftMoves(g.moves, shift.dr, shift.dc) })); setSelected(null) }}
+                className="ml-auto px-2 h-7 rounded bg-wordle-green text-white text-xs font-bold">Shift</button>
+            </div>
+          )}
 
           <CrossplayBoard board={board} preview={preview} highlight={lastMoveTiles}
             cursor={cursorSq && { ...cursorSq, dir: cursorStart.dir }} onSquareTap={handleSquareTap} />
@@ -612,7 +634,7 @@ export default function CrossplayHelper({ showHelp, resetRef }) {
                         onClick={() => setScoreEntry({ index: i, value: String(m.reported ?? r.score) })}>{r.counted}</button>
                     </li>
                   )
-                  const fixes = r.mismatch && m.kind === 'play' ? blankFixes(boardsBefore[i], m, m.reported).slice(0, 3) : []
+                  const fixes = r.mismatch && m.kind === 'play' && !shift ? blankFixes(boardsBefore[i], m, m.reported).slice(0, 3) : []
                   const editRow = blankEdit === i && m.kind === 'play' && (
                     <li key={`${i}-blanks`} className="flex flex-wrap items-center gap-1 px-1 py-1 bg-amber-50">
                       <span className="text-gray-500 mr-1">Tap a tile to mark it as a blank:</span>

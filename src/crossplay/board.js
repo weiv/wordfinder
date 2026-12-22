@@ -229,3 +229,22 @@ export function blankFixes(board, play, reported) {
   }
   return fixes
 }
+
+// Move every play in a log by (dr, dc) squares. Swaps and passes are unchanged.
+export function shiftMoves(moves, dr, dc) {
+  return moves.map(m => (m.kind === 'play' ? { ...m, row: m.row + dr, col: m.col + dc } : m))
+}
+
+// If some reported scores disagree with the app, is the whole game simply off by a square
+// or two? (The first move sets every later position, so placing it one square off shifts
+// the entire log.) Returns the nearest { dr, dc } under which every play is legal and every
+// reported score matches, or null.
+const SHIFTS = [1, 2].flatMap(n => [[0, -n], [0, n], [-n, 0], [n, 0]])
+export function shiftFix(moves) {
+  if (!replay(moves).results.some(r => r.mismatch)) return null
+  for (const [dr, dc] of SHIFTS) {
+    const { results } = replay(shiftMoves(moves, dr, dc))
+    if (results.every(r => !r.error && !r.mismatch)) return { dr, dc }
+  }
+  return null
+}
