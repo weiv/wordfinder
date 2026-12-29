@@ -1,28 +1,31 @@
 // Play two ways of ranking Crossplay moves against each other, to see which wins more.
 //   bun scripts/selfplay.js run <a> <b> [--pairs 200] [--weight 0.7]
 //   bun scripts/selfplay.js report [--weight 0.7]
-// Rankers: current, replies, leave, both, human (see lib/rankers.js). `--weight` is the
-// share of the best reply that opponents score: what `replies` and `both` charge for a
-// reply, and what `human` is fitted to.
+// Rankers: current, final, leave, replies, both, human (see lib/rankers.js). The one being
+// tested goes first; current or human goes last. `--weight` is the share of the best reply
+// that opponents score: what `replies` and `both` charge for a reply, and what `human` is
+// fitted to.
 // Each pair is one deal played twice with the seats swapped. It is saved as it finishes in
 // data/selfplay/, so a stopped run continues where it was, and more --pairs extend it.
-// Delete those files after changing the engine: they would mix old and new results.
+// Results record which version of the engine played them, and versions are never mixed.
 
-import { appendFileSync, existsSync, mkdirSync, readFileSync, truncateSync } from 'node:fs'
+import {
+  appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, truncateSync, writeFileSync,
+} from 'node:fs'
+import { basename } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
 import { createLexicon } from '../src/crossplay/lexicon.js'
 import { STRATEGY } from '../src/crossplay/strategy.js'
 import { WORDS } from '../src/data/words.js'
+import { engineHash } from './lib/engine.js'
 import { RANKERS } from './lib/rankers.js'
-import {
-  recordPositions, fitMiss, resultLine, readResults, summarize, pairedDifferences, verdict,
-} from './lib/selfplay.js'
+import { checkOrder, resultLine, readResults, summarize, missingSeeds, judge } from './lib/results.js'
+import { recordPositions, fitMiss } from './lib/selfplay.js'
 
 const FOLDER = fileURLToPath(new URL('../data/selfplay/', import.meta.url))
 const WORKERS = 4
 const FIT_POSITIONS = 500
-const NEW_RANKERS = ['replies', 'leave', 'both']
 
 const USAGE = `usage: bun scripts/selfplay.js run <a> <b> [--pairs 200] [--weight ${STRATEGY.blockWeight}]
        bun scripts/selfplay.js report [--weight ${STRATEGY.blockWeight}]
@@ -37,6 +40,33 @@ function load(matchup) {
   } catch (error) {
     throw new Error(`${file}: ${error.message}`)
   }
+}
+
+function isRunning(pid) {
+  try { process.kill(pid, 0); return true } catch (error) { return error.code === 'EPERM' }
+}
+
+// Claims a results file for this process; returns a function that gives it up. Each run
+// makes its own lock file, named with its pid, before it looks for others, so two can
+// never both go ahead.
+function lock(file) {
+  const lockFor = pid => `${file}.${pid}.lock`
+  const mine = lockFor(process.pid)
+  writeFileSync(mine, '')
+  const release = () => rmSync(mine, { force: true })
+  const prefix = `${basename(file)}.`
+  for (const name of readdirSync(FOLDER)) {
+    if (!name.startsWith(prefix) || !name.endsWith('.lock')) continue
+    const pid = Number(name.slice(prefix.length, -'.lock'.length))
+    if (pid === process.pid) continue
+    if (isRunning(pid)) {
+      release()
+      throw new Error(`Process ${pid} is already running this matchup. Wait for it or stop it. ` +
+        `If ${pid} is some other program, delete ${lockFor(pid)}`)
+    }
+    rmSync(lockFor(pid), { force: true }) // left by a run that was killed
+  }
+  return release
 }
 
 function sayTime(ms) {
@@ -58,7 +88,9 @@ function playSeeds(seeds, settings, onPair) {
       worker.postMessage({ ...settings, seed: queue.shift() })
     }
     worker.onmessage = ({ data }) => {
-      onPair({ ...data, ms: performance.now() - startedAt })
+      try {
+        onPair({ ...data, ms: performance.now() - startedAt })
+      } catch (error) { reject(error); return }
       next()
     }
     worker.onerror = event => reject(new Error(`A worker failed: ${event.message}`))
@@ -69,29 +101,49 @@ function playSeeds(seeds, settings, onPair) {
 
 async function run(a, b, pairs, weight) {
   const matchup = { a, b, weight }
+  mkdirSync(FOLDER, { recursive: true })
+  const release = lock(fileFor(matchup))
+  // Not SIGHUP: a handler would undo nohup.
+  for (const signal of ['SIGINT', 'SIGTERM']) process.on(signal, () => { release(); process.exit(1) })
+  try {
+    await playMissing(matchup, pairs)
+  } finally {
+    release()
+  }
+}
+
+// Plays the pairs up to `pairs` that the matchup's file doesn't have yet.
+async function playMissing(matchup, pairs) {
+  const { a, b, weight } = matchup
+  const engine = engineHash()
   const file = fileFor(matchup)
-  const { margins, miss: savedMiss, wholeLength } = load(matchup)
-  const seeds = Array.from({ length: pairs }, (_, i) => i + 1).filter(seed => !margins.has(seed))
+  const saved = load(matchup)
+  if (existsSync(file)) truncateSync(file, saved.wholeLength) // or the next line would join a torn one
+  const startAgain = `Delete ${file} to start again`
+  if (saved.margins.size > 0 && saved.engine !== engine) {
+    throw new Error(`The saved pairs were played with different source files (engine ${saved.engine}, now ${engine}). ` +
+      `${startAgain}, or restore those files to continue.`)
+  }
+  const seeds = Array.from({ length: pairs }, (_, i) => i + 1).filter(seed => !saved.margins.has(seed))
   console.error(`${a} vs ${b}, weight ${weight}: ${pairs - seeds.length} of ${pairs} pairs already done`)
   if (seeds.length === 0) return
 
   let miss = null
-  if (a === 'human' || b === 'human') {
+  if (b === 'human') {
     console.error('fitting the human ranker...')
     const lexicon = createLexicon(WORDS)
     miss = fitMiss(weight, recordPositions(FIT_POSITIONS, lexicon), lexicon)
     console.error(`human overlooks ${(100 * miss).toFixed(1)}% of words`)
   }
-  if (margins.size > 0 && savedMiss !== miss) {
-    throw new Error(`${file} was played with miss rate ${savedMiss}, but it is now ${miss}. Delete the file to start again.`)
+  if (saved.margins.size > 0 && saved.miss !== miss) {
+    throw new Error(`The saved pairs were played with miss rate ${saved.miss}, but it is now ${miss}. ${startAgain}.`)
   }
 
-  mkdirSync(FOLDER, { recursive: true })
-  if (existsSync(file)) truncateSync(file, wholeLength) // or the next line would join a torn one
   let done = 0
   let spent = 0
-  await playSeeds(seeds, { a, b, weight, miss }, ({ seed, margin, ms }) => {
-    appendFileSync(file, resultLine({ seed, a, b, weight, miss, margin }))
+  await playSeeds(seeds, { a, b, weight, miss }, ({ seed, margin, engine: playedBy, ms }) => {
+    if (playedBy !== engine) throw new Error('The source files changed while the run was starting. Run it again.')
+    appendFileSync(file, resultLine({ seed, a, b, weight, miss, engine, margin }))
     done++
     spent += ms
     const perPair = spent / done / Math.min(WORKERS, seeds.length)
@@ -104,6 +156,9 @@ async function run(a, b, pairs, weight) {
 const signed = n => (Number.isFinite(n) ? `${n > 0 ? '+' : ''}${n.toFixed(2)}` : '-')
 const sayError = se => (Number.isFinite(se) ? se.toFixed(2) : '-')
 
+const sayMissing = missing => (missing > 0 ? `incomplete: ${missing} seeds missing` : '')
+const row = cells => console.log(cells.filter(cell => cell !== '').join(' | '))
+
 function report(weight) {
   const results = new Map()
   for (const a of RANKERS) {
@@ -115,33 +170,20 @@ function report(weight) {
   if (results.size === 0) throw new Error(`No results at weight ${weight} in ${FOLDER}`)
 
   console.log(`Weight ${weight}. Margins are points per game, averaged over a pair of games on one deal.`)
-  console.log('\nmatchup | pairs | margin | standard error | win rate')
-  for (const [name, { margins }] of results) {
+  console.log('\nmatchup | pairs | margin | standard error | win rate | engine')
+  for (const [name, { margins, engine }] of results) {
     const s = summarize([...margins.values()])
-    console.log([name, s.count, signed(s.mean), sayError(s.se), `${(100 * s.winRate).toFixed(1)}%`].join(' | '))
+    row([name, s.count, signed(s.mean), sayError(s.se), `${(100 * s.winRate).toFixed(1)}%`, engine,
+      sayMissing(missingSeeds([...margins.keys()]))])
   }
 
-  // Adopting a ranker takes a PASS in both of these.
-  console.log('\nnew ranker | test | pairs | margin | standard error | verdict')
-  const judge = (ranker, test, margins) => {
-    const s = summarize(margins)
-    console.log([ranker, test, s.count, signed(s.mean), sayError(s.se), verdict(s)].join(' | '))
-  }
-  for (const ranker of NEW_RANKERS) {
-    const headToHead = results.get(`${ranker} vs current`)
-    if (headToHead) judge(ranker, 'against current', [...headToHead.margins.values()])
-    else console.log(`${ranker} | against current | not played`)
-
-    const test = 'gain over current against human, same deals'
-    const newer = results.get(`${ranker} vs human`)
-    const today = results.get('current vs human')
-    if (!newer || !today) { console.log(`${ranker} | ${test} | needs ${ranker} vs human and current vs human`); continue }
-    try {
-      judge(ranker, test, pairedDifferences(newer, today))
-    } catch (error) {
-      console.log(`${ranker} | ${test} | not compared: ${error.message}`)
-      process.exitCode = 1
-    }
+  // Adopting a ranker takes a PASS over current in both of its tests.
+  console.log('\nnew ranker | gain over | against | pairs | gain | standard error | verdict')
+  for (const { ranker, over, against, summary: s, verdict, missing, problem, refused } of judge(results)) {
+    const test = [ranker, `over ${over}`, over === against ? 'head to head' : `against ${against}, same deals`]
+    if (problem) row([...test, problem])
+    else row([...test, s.count, signed(s.mean), sayError(s.se), verdict, sayMissing(missing)])
+    if (refused) process.exitCode = 1
   }
 }
 
@@ -155,6 +197,7 @@ function readCommand() {
   if (!(weight > 0 && weight <= 1)) throw new Error('--weight must be above 0 and at most 1')
   if (!(Number.isInteger(pairs) && pairs > 0)) throw new Error('--pairs must be a whole number above 0')
   if (command === 'run' && names.length === 2 && names.every(n => RANKERS.includes(n))) {
+    checkOrder(...names)
     return () => run(...names, pairs, weight)
   }
   if (command === 'report' && names.length === 0 && values.pairs === undefined) return () => report(weight)

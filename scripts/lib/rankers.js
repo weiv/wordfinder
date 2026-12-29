@@ -6,7 +6,7 @@ import { rankMoves, leaveValue } from '../../src/crossplay/ranking.js'
 import { unseenTiles } from '../../src/crossplay/tiles.js'
 import { createRng, positionSeed, gamePhase, simulateReplies } from '../../src/crossplay/simulate.js'
 
-export const RANKERS = ['current', 'replies', 'leave', 'both', 'human']
+export const RANKERS = ['current', 'final', 'leave', 'replies', 'both', 'human']
 
 const CANDIDATES = 30 // plays the reply simulation compares
 
@@ -17,6 +17,9 @@ const unseenLeave = ({ board, rack }) => {
   const unseen = unseenTiles(board, rack)
   return leave => leaveValue(leave, unseen)
 }
+
+// Today's leave values, but nothing for tiles that will never be played.
+const leaveUntilTheEnd = ({ moves, player }) => (gamePhase(moves, player).leaveCounts ? leaveValue : () => 0)
 
 function bestAfterReplies({ board, rack, moves, player, plays, lexicon }, blockWeight, leaveOf) {
   const candidates = rankMoves(plays, CANDIDATES) // by today's equity, whatever leaveOf is
@@ -53,6 +56,7 @@ export function makeRanker(name, { blockWeight, miss } = {}) {
   }
   switch (name) {
     case 'current': return view => bestOf(view.plays)
+    case 'final': return view => bestOf(view.plays, leaveUntilTheEnd(view))
     case 'leave': return view => bestOf(view.plays, unseenLeave(view))
     case 'replies':
       need(blockWeight, 'blockWeight')

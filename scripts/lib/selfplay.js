@@ -1,5 +1,5 @@
-// Playing rankers against each other, and judging the results. Pure functions; the
-// command in scripts/selfplay.js does the I/O.
+// Playing rankers against each other. Every saved result carries a hash of this file, so
+// only what affects play belongs here; results.js has the rest.
 
 import { emptyBoard, applyPlay } from '../../src/crossplay/board.js'
 import { generateMoves } from '../../src/crossplay/movegen.js'
@@ -116,57 +116,4 @@ export function fitMiss(ratio, positions, lexicon) {
     else high = middle
   }
   return low
-}
-
-// Mean, standard error (NaN for fewer than two margins) and win rate, a zero counting half.
-export function summarize(margins) {
-  const count = margins.length
-  const mean = sum(margins) / count
-  const variance = sum(margins.map(m => (m - mean) ** 2)) / (count - 1)
-  const wins = sum(margins.map(m => (m > 0 ? 1 : m === 0 ? 0.5 : 0)))
-  return { count, mean, se: Math.sqrt(variance / count), winRate: wins / count }
-}
-
-export function verdict({ mean, se }) {
-  if (mean > 0 && mean >= 2 * se) return 'PASS'
-  if (mean < 0 && mean <= -2 * se) return 'FAIL'
-  return 'UNCLEAR'
-}
-
-// A finished pair as a line of a results file. `miss` is null when `human` isn't playing.
-export function resultLine({ seed, a, b, weight, miss, margin }) {
-  return JSON.stringify({ seed, a, b, weight, miss, margin }) + '\n'
-}
-
-// The margins (by deal seed) and miss rate in the text of a results file, which must all
-// be for this matchup and weight. A last line cut short by a kill is ignored: whole lines
-// end at `wholeLength`.
-export function readResults(text, { a, b, weight }) {
-  const wholeLength = text.lastIndexOf('\n') + 1
-  const margins = new Map()
-  let miss = null
-  text.slice(0, wholeLength).split('\n').slice(0, -1).forEach((line, i) => {
-    const refuse = reason => { throw new Error(`line ${i + 1} ${reason}`) }
-    let r
-    try { r = JSON.parse(line) } catch { refuse('is damaged') }
-    if (!Number.isInteger(r?.seed) || !Number.isFinite(r.margin)) refuse('is damaged')
-    if (r.a !== a || r.b !== b || r.weight !== weight) {
-      refuse(`is ${r.a} vs ${r.b} at weight ${r.weight}, not ${a} vs ${b} at weight ${weight}`)
-    }
-    if (i === 0) miss = r.miss
-    else if (r.miss !== miss) refuse(`has miss rate ${r.miss}, not ${miss}`)
-    if (margins.has(r.seed) && margins.get(r.seed) !== r.margin) refuse(`disagrees with an earlier result for seed ${r.seed}`)
-    margins.set(r.seed, r.margin)
-  })
-  return { margins, miss, wholeLength }
-}
-
-// newer's margin minus today's, on each deal that both played against `human`.
-export function pairedDifferences(newer, today) {
-  if (newer.miss !== today.miss) {
-    throw new Error(`they faced human opponents with different miss rates (${newer.miss} and ${today.miss})`)
-  }
-  return [...newer.margins]
-    .filter(([seed]) => today.margins.has(seed))
-    .map(([seed, margin]) => margin - today.margins.get(seed))
 }

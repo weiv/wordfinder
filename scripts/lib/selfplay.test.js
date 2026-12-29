@@ -1,8 +1,5 @@
 import { test, expect } from 'bun:test'
-import {
-  playGame, playPair, recordPositions, fitMiss, scoreRatio, summarize, verdict,
-  resultLine, readResults, pairedDifferences,
-} from './selfplay.js'
+import { playGame, playPair, recordPositions, fitMiss, scoreRatio } from './selfplay.js'
 import { makeRanker } from './rankers.js'
 import { createLexicon } from '../../src/crossplay/lexicon.js'
 import { emptyBoard, applyPlay, replay } from '../../src/crossplay/board.js'
@@ -152,6 +149,22 @@ test('replies charges the weight times the opponent\'s best reply, for either pl
   expect(players).toEqual(['opp', 'me'])
 }, SLOW)
 
+test('final is today\'s ranking until the kept tiles can no longer be played', () => {
+  const final = makeRanker('final')
+  const seen = []
+  const watched = spyOn(current, seen)
+  for (const dealSeed of [1, 3]) playGame({ first: watched, second: watched, dealSeed, lexicon })
+  const corrected = new Set()
+  for (const view of seen) {
+    if (view.plays.length === 0) { expect(final(view)).toBeNull(); continue }
+    if (bagSize(view.board) > 0) { expect(final(view)).toEqual(current(view)); continue }
+    const highest = Math.max(...view.plays.map(p => p.score))
+    expect(final(view).score).toBe(highest)
+    if (current(view).score < highest) corrected.add(view.player)
+  }
+  expect([...corrected].sort()).toEqual(['me', 'opp']) // today's ranking gives up points here
+}, SLOW)
+
 test('leave and both use the unseen tiles; current and replies do not', () => {
   const board = emptyBoard()
   const rack = 'UWMRHAI'
@@ -217,54 +230,3 @@ test('human is fitted to a share of the best score', () => {
   expect(scoreRatio(current, positions, lexicon)).toBeLessThan(1)
   expect(fitMiss(1, positions, lexicon)).toBe(0) // even today's ranker gives up some points for its leave
 }, SLOW)
-
-test('summarize gives the mean, its standard error and the win rate', () => {
-  const s = summarize([2, 4, 6])
-  expect(s).toEqual({ count: 3, mean: 4, se: expect.any(Number), winRate: 1 })
-  expect(s.se).toBeCloseTo(1.155, 3)
-  expect(summarize([5, 0, -5, -5]).winRate).toBe(0.375)
-})
-
-test('verdict needs two standard errors either way', () => {
-  expect(verdict({ mean: 2, se: 1 })).toBe('PASS')
-  expect(verdict({ mean: 1.9, se: 1 })).toBe('UNCLEAR')
-  expect(verdict({ mean: -1.9, se: 1 })).toBe('UNCLEAR')
-  expect(verdict({ mean: -2, se: 1 })).toBe('FAIL')
-  expect(verdict(summarize([9]))).toBe('UNCLEAR')    // one pair has no standard error
-  expect(verdict(summarize([0, 0]))).toBe('UNCLEAR') // identical play is not better play
-})
-
-const run = { a: 'current', b: 'human', weight: 0.7, miss: 0.25 }
-const line = (seed, margin, over = {}) => resultLine({ ...run, seed, margin, ...over })
-
-test('results are read back by seed, without a torn last line', () => {
-  const whole = line(1, 12.5) + line(3, -4)
-  const expected = { margins: new Map([[1, 12.5], [3, -4]]), miss: 0.25, wholeLength: whole.length }
-  const next = line(2, 7)
-  for (const torn of ['', next.slice(0, 1), next.slice(0, 20), next.slice(0, -1)]) {
-    expect(readResults(whole + torn, run)).toEqual(expected)
-  }
-  expect(readResults('', run)).toEqual({ margins: new Map(), miss: null, wholeLength: 0 })
-  expect(readResults(next.slice(0, 20), run).margins.size).toBe(0)
-})
-
-test('results from another matchup, weight or miss rate are refused', () => {
-  for (const over of [{ a: 'replies' }, { b: 'current' }, { weight: 0.6 }]) {
-    expect(() => readResults(line(1, 1, over), run)).toThrow('line 1')
-  }
-  expect(() => readResults(line(1, 1) + line(2, 1, { miss: 0.3 }), run)).toThrow('line 2')
-  expect(() => readResults('{"seed":1,\n' + line(2, 1), run)).toThrow('line 1')
-  expect(() => readResults(line(1, NaN), run)).toThrow('line 1')
-})
-
-test('a seed run twice counts once, and must agree', () => {
-  expect(readResults(line(1, 5) + line(1, 5), run).margins).toEqual(new Map([[1, 5]]))
-  expect(() => readResults(line(1, 5) + line(1, 6), run)).toThrow('line 2')
-})
-
-test('paired differences use only the shared deals', () => {
-  const newer = { margins: new Map([[1, 10], [2, 20], [4, 99]]), miss: 0.25 }
-  const today = { margins: new Map([[2, 5], [1, 30], [3, 99]]), miss: 0.25 }
-  expect(pairedDifferences(newer, today)).toEqual([-20, 15])
-  expect(() => pairedDifferences(newer, { ...today, miss: 0.3 })).toThrow('different miss rates')
-})
