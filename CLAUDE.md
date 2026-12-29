@@ -8,7 +8,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 bun dev      # Start Vite dev server (hot reload)
 bun run build    # Production build to dist/
 bun preview  # Preview the production build locally
-bun test     # Engine + storage tests (bun's built-in runner; `bun run test` = `bun test src`)
+bun test     # Engine, storage and script tests (bun's built-in runner; `bun run test` = `bun test src scripts`)
 ```
 
 ## Architecture
