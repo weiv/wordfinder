@@ -1,11 +1,14 @@
 import { test, expect } from 'bun:test'
 import { readExport, opponentTurns, myTurns, suggestWeight } from './analysis.js'
 import { createLexicon } from '../../src/crossplay/lexicon.js'
-import { sampleRack } from '../../src/crossplay/simulate.js'
+import { sampleRack, gamePhase, simulateReplies } from '../../src/crossplay/simulate.js'
 import { replay, evaluatePlay } from '../../src/crossplay/board.js'
 import { generateMoves } from '../../src/crossplay/movegen.js'
+import { rankMoves, leaveValue } from '../../src/crossplay/ranking.js'
 import { BLANK } from '../../src/crossplay/rules.js'
 import { WORDS } from '../../src/data/words.js'
+import { playGame } from './selfplay.js'
+import { makeRanker } from './rankers.js'
 import fixture from '../../src/crossplay/fixtures/screenshot-game.json'
 
 const SLOW = 120000 // ms, for tests that simulate
@@ -109,8 +112,38 @@ test('myTurns ranks the played move under both rankings', () => {
   expect(t.oldRank).toBeGreaterThanOrEqual(1)
   expect(t.newRank === null || t.newRank >= 1).toBe(true)
   expect(t.oldTop.word).toBeTruthy()
-  expect(t.newTop.word).toBeTruthy()
+  // The new ranking is the app's, with plain leave values.
+  const before = moves.slice(0, 2)
+  const { board } = replay(before)
+  const plays = rankMoves(generateMoves(board, 'COWPATX', lexicon), 30)
+  const asInApp = simulateReplies({
+    board, rack: 'COWPATX', plays, lexicon, blockWeight: 0.7, phase: gamePhase(before), leaveOf: leaveValue,
+  })
+  expect(t.newTop).toEqual(asInApp.plays[0])
   expect(skipped).toEqual({ 'no rack': 1 })
+}, SLOW)
+
+test("myTurns' new ranking compares the 30 highest scores on a final turn", () => {
+  const seen = []
+  const current = makeRanker('current')
+  const recorder = view => { seen.push(view); return current(view) }
+  for (let dealSeed = 1; dealSeed <= 5; dealSeed++) playGame({ first: recorder, second: recorder, dealSeed, lexicon })
+  // A play that only makes the 30 when the tiles it keeps count for nothing.
+  const id = p => `${p.row},${p.col},${p.dir},${p.word}`
+  let found = null
+  for (const { rack, moves, player, plays } of seen) {
+    if (player !== 'me' || gamePhase(moves).leaveCounts) continue
+    const withLeaves = rankMoves(plays, 30).map(id)
+    const byScore = rankMoves(plays, 30, () => 0)
+    const place = byScore.findIndex(p => !withLeaves.includes(id(p)))
+    if (place !== -1) { found = { rack, moves, play: byScore[place], place: place + 1 }; break }
+  }
+  expect(found).toBeTruthy()
+  const { row, col, dir, word } = found.play
+  const last = { player: 'me', kind: 'play', row, col, dir, word, rack: found.rack }
+  const { turns } = myTurns([makeGame([...found.moves, last])], { lexicon, blockWeight: 0.7 })
+  expect(turns.at(-1).played).toBe(word)
+  expect(turns.at(-1).newRank).toBe(found.place)
 }, SLOW)
 
 test('a single tile logged in the other direction is still the generator\'s play', () => {

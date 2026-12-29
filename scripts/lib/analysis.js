@@ -110,18 +110,17 @@ export function myTurns(games, { lexicon, blockWeight, progress = () => {} }) {
     if (rack.length < RACK_SIZE && bagCount(board, rack) > 0) { count(skipped, 'incomplete rack'); continue }
 
     progress(turn)
-    const unseen = unseenTiles(board, rack)
-    const ranked = rankMoves(generateMoves(board, rack, lexicon))
+    const plays = generateMoves(board, rack, lexicon)
+    const ranked = rankMoves(plays)
+    const phase = gamePhase(turn.moves.slice(0, -1), 'me')
     const played = placement(board, turn.move)
     const place = list => {
       const i = list.findIndex(p => placement(board, p) === played)
       return i === -1 ? null : i + 1
     }
-    const result = simulateReplies({
-      board, rack, plays: ranked.slice(0, CANDIDATES), lexicon, blockWeight,
-      phase: gamePhase(turn.moves.slice(0, -1), 'me'),
-      leaveOf: leave => leaveValue(leave, unseen),
-    })
+    // As the app does: kept tiles count for nothing on a final turn.
+    const candidates = rankMoves(plays, CANDIDATES, phase.leaveCounts ? leaveValue : () => 0)
+    const result = simulateReplies({ board, rack, plays: candidates, lexicon, blockWeight, phase, leaveOf: leaveValue })
     turns.push({
       game: turn.game, index: turn.index, played: turn.move.word,
       oldRank: place(ranked), newRank: place(result.plays),
