@@ -9,24 +9,95 @@ const A = 65
 const ALL = (1 << 26) - 1
 const BLANK_IDX = 26
 
-export function generateMoves(board, rack, lexicon) {
+function countRack(rack) {
   const counts = new Int8Array(27)
   for (const ch of rack) {
     if (ch === BLANK) counts[BLANK_IDX]++
     else counts[ch.toUpperCase().charCodeAt(0) - A]++
   }
+  return counts
+}
+
+// On an empty board, down plays mirror across plays (the layout is diagonal-symmetric).
+function directions(boardEmpty) {
+  return boardEmpty ? ['across'] : ['across', 'down']
+}
+
+export function generateMoves(board, rack, lexicon) {
+  const counts = countRack(rack)
   const boardEmpty = board.every(c => c === null)
   const results = []
-  // On an empty board, down plays mirror across plays (the layout is diagonal-symmetric).
-  for (const dir of boardEmpty ? ['across'] : ['across', 'down']) {
-    generateDir(board, dir, counts, lexicon, boardEmpty, results)
+  for (const dir of directions(boardEmpty)) {
+    const ctx = prepareDir(board, dir, lexicon, boardEmpty)
+    searchDir(ctx, counts, lexicon, (l, start, end, placed) => {
+      let word = ''
+      let pi = 0
+      for (let p = start; p <= end; p++) {
+        const cell = ctx.get(l, p)
+        if (cell) word += cell.blank ? cell.letter.toLowerCase() : cell.letter
+        else word += placed[pi++].ch
+      }
+      const tiles = placed.map(t => (t.ch === t.ch.toUpperCase() ? t.ch : BLANK)).join('')
+      let leave = ''
+      for (let c = 0; c < 26; c++) leave += String.fromCharCode(A + c).repeat(counts[c])
+      leave += BLANK.repeat(counts[BLANK_IDX])
+      const pos = ctx.across ? { row: l, col: start } : { row: start, col: l }
+      results.push({ ...pos, dir, word, score: scorePlay(ctx, l, start, end, placed), sweep: placed.length === RACK_SIZE, tiles, leave })
+    })
   }
   return results
 }
 
-function generateDir(board, dir, counts, lex, boardEmpty, results) {
+// The best score any legal play makes, for a series of racks on one board. The
+// board-only preparation (cross-checks, anchors) is done once here; each call
+// then only searches. Every finder owns its tables, so finders never interfere.
+export function createReplyFinder(board, lexicon) {
+  const boardEmpty = board.every(c => c === null)
+  const dirs = directions(boardEmpty).map(dir => prepareDir(board, dir, lexicon, boardEmpty))
+  return rack => {
+    const counts = countRack(rack)
+    let best = 0
+    for (const ctx of dirs) {
+      searchDir(ctx, counts, lexicon, (l, start, end, placed) => {
+        const score = scorePlay(ctx, l, start, end, placed)
+        if (score > best) best = score
+      })
+    }
+    return best
+  }
+}
+
+// Score of a play: `placed` are the rack tiles laid, in order, on the empty squares of
+// start..end (lowercase = blank).
+function scorePlay({ get, premium, crossSum, hasCross }, l, start, end, placed) {
+  let mainSum = 0, mainMult = 1, crossTotal = 0
+  let pi = 0
+  for (let p = start; p <= end; p++) {
+    const cell = get(l, p)
+    if (cell) {
+      mainSum += cell.blank ? 0 : tileValue(cell.letter)
+      continue
+    }
+    const ch = placed[pi++].ch
+    let v = tileValue(ch)
+    let wm = 1
+    const prem = premium(l, p)
+    if (prem === 'DL') v *= 2
+    else if (prem === 'TL') v *= 3
+    else if (prem === 'DW') wm = 2
+    else if (prem === 'TW') wm = 3
+    mainSum += v
+    mainMult *= wm
+    const k = l * SIZE + p
+    if (hasCross[k]) crossTotal += (crossSum[k] + v) * wm
+  }
+  return mainSum * mainMult + crossTotal + (placed.length === RACK_SIZE ? SWEEP_BONUS : 0)
+}
+
+// Everything about one direction that depends only on the board. (line, pos): line =
+// row for across / col for down; pos runs along the play.
+function prepareDir(board, dir, lex, boardEmpty) {
   const across = dir === 'across'
-  // (line, pos): line = row for across / col for down; pos runs along the play.
   const idx = (l, p) => (across ? l * SIZE + p : p * SIZE + l)
   const get = (l, p) => (l < 0 || l >= SIZE || p < 0 || p >= SIZE ? null : board[idx(l, p)])
   const premium = (l, p) => (across ? premiumAt(l, p) : premiumAt(p, l))
@@ -54,44 +125,19 @@ function generateDir(board, dir, counts, lex, boardEmpty, results) {
     hasCross[k] = 1
   }
   if (boardEmpty) anchor[CENTER * SIZE + CENTER] = 1
+  return { across, get, premium, crossMask, crossSum, hasCross, anchor }
+}
 
+// Appel–Jacobson search over a prepared direction. Takes rack tiles from `counts` (and
+// puts them back); calls onPlay(line, start, end, placed) for every legal play.
+function searchDir(ctx, counts, lex, onPlay) {
+  const { across, get, crossMask, hasCross, anchor } = ctx
   const placed = [] // { pos, ch } in play order; ch lowercase = blank
 
-  function record(l, start, end) {
+  function emit(l, start, end) {
     // A single tile with a word in both directions is reported once, as the across play.
     if (!across && placed.length === 1 && hasCross[l * SIZE + placed[0].pos]) return
-    let word = ''
-    let mainSum = 0, mainMult = 1, crossTotal = 0
-    let pi = 0
-    for (let p = start; p <= end; p++) {
-      const cell = get(l, p)
-      if (cell) {
-        word += cell.blank ? cell.letter.toLowerCase() : cell.letter
-        mainSum += cell.blank ? 0 : tileValue(cell.letter)
-        continue
-      }
-      const ch = placed[pi++].ch
-      word += ch
-      let v = tileValue(ch)
-      let wm = 1
-      const prem = premium(l, p)
-      if (prem === 'DL') v *= 2
-      else if (prem === 'TL') v *= 3
-      else if (prem === 'DW') wm = 2
-      else if (prem === 'TW') wm = 3
-      mainSum += v
-      mainMult *= wm
-      const k = l * SIZE + p
-      if (hasCross[k]) crossTotal += (crossSum[k] + v) * wm
-    }
-    const sweep = placed.length === RACK_SIZE
-    const score = mainSum * mainMult + crossTotal + (sweep ? SWEEP_BONUS : 0)
-    const tiles = placed.map(t => (t.ch === t.ch.toUpperCase() ? t.ch : BLANK)).join('')
-    let leave = ''
-    for (let c = 0; c < 26; c++) leave += String.fromCharCode(A + c).repeat(counts[c])
-    leave += BLANK.repeat(counts[BLANK_IDX])
-    const pos = across ? { row: l, col: start } : { row: start, col: l }
-    results.push({ ...pos, dir, word, score, sweep, tiles, leave })
+    onPlay(l, start, end, placed)
   }
 
   // Place a rack tile (real letter and/or blank) for letter code c, then continue.
@@ -110,7 +156,7 @@ function generateDir(board, dir, counts, lex, boardEmpty, results) {
 
   function extendRight(l, pos, node, start, anchorPos) {
     if (pos >= SIZE) {
-      if (pos > anchorPos && lex.isTerminal(node)) record(l, start, pos - 1)
+      if (pos > anchorPos && lex.isTerminal(node)) emit(l, start, pos - 1)
       return
     }
     const cell = get(l, pos)
@@ -119,7 +165,7 @@ function generateDir(board, dir, counts, lex, boardEmpty, results) {
       if (child !== -1) extendRight(l, pos + 1, child, start, anchorPos)
       return
     }
-    if (pos > anchorPos && lex.isTerminal(node)) record(l, start, pos - 1)
+    if (pos > anchorPos && lex.isTerminal(node)) emit(l, start, pos - 1)
     const mask = crossMask[l * SIZE + pos]
     lex.forEachChild(node, (letter, child) => {
       const c = letter.charCodeAt(0) - A
@@ -133,7 +179,7 @@ function generateDir(board, dir, counts, lex, boardEmpty, results) {
     if (limit === 0) return
     lex.forEachChild(node, (letter, child) => {
       const c = letter.charCodeAt(0) - A
-      // record() walks squares left to right and consumes `placed` in order, so left-part
+      // the play walks squares left to right and consumes `placed` in order, so left-part
       // tiles don't need their position (-1); only a lone anchor tile's pos is read.
       withTile(-1, c,() => leftPart(l, anchorPos, child, limit - 1, len + 1))
     })
