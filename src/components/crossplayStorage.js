@@ -124,3 +124,14 @@ const other = p => (p === 'me' ? 'opp' : 'me')
 export function flipMovePlayer(game, index = null) {
   return { ...game, moves: game.moves.map((m, i) => (index == null || i === index ? { ...m, player: other(m.player) } : m)) }
 }
+
+// Everything worth analysing, as one JSON-able object. Games are exported as stored
+// (including each move's rack); games with no moves are left out.
+export function buildExport(games, archive, now = new Date()) {
+  return { version: 1, exportedAt: now.toISOString(), games: games.filter(g => g.moves.length), archive }
+}
+
+export function exportFileName(now = new Date()) {
+  const p = n => String(n).padStart(2, '0')
+  return `crossplay-games-${now.getFullYear()}-${p(now.getMonth() + 1)}-${p(now.getDate())}.json`
+}

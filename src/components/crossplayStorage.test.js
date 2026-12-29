@@ -2,6 +2,7 @@ import { test, expect } from 'bun:test'
 import {
   newGame, loadGames, saveGames, undoLastMove, addMove, setReported, setMoveWord, GAMES_KEY, ACTIVE_KEY,
   loadArchive, archiveGame, removeArchived, reopenArchived, ARCHIVE_KEY, ARCHIVE_MAX, flipMovePlayer,
+  buildExport, exportFileName,
 } from './crossplayStorage.js'
 
 function memoryStorage(init = {}) {
@@ -191,4 +192,14 @@ test('stored racks survive fixes, saving, archiving and reopening; undo still wo
   expect(racks(reopenArchived(loadArchive(s)[0]))).toEqual(['CATERS?'])
   expect(undoLastMove(g).moves).toEqual([])
   expect([...undoLastMove(g).rack].sort().join('')).toBe([...'CATERS?'].sort().join(''))
+})
+
+test('buildExport keeps games as stored and leaves out empty ones', () => {
+  const played = { ...newGame('A'), moves: [{ ...CAT, rack: 'CATERS?' }] }
+  const out = buildExport([played, newGame('B')], [{ ...played, archivedAt: 'x' }], new Date('2026-12-28T12:00:00Z'))
+  expect(out).toEqual({ version: 1, exportedAt: '2026-12-28T12:00:00.000Z', games: [played], archive: [{ ...played, archivedAt: 'x' }] })
+})
+
+test('exportFileName uses the local date', () => {
+  expect(exportFileName(new Date(2026, 0, 5, 23, 30))).toBe('crossplay-games-2026-01-05.json')
 })
