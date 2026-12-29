@@ -43,6 +43,14 @@ export function saveGames(storage, games, activeId) {
   storage.setItem(ACTIVE_KEY, activeId)
 }
 
+// Log a move, with my rack as it was before the move (kept for later analysis). It is
+// stored on the opponent's moves too: it says which tiles they couldn't have had.
+// Omitted when no rack was entered. `rackAfter` is my rack afterwards, if it changed.
+export function addMove(game, move, rackAfter = game.rack) {
+  const logged = game.rack ? { ...move, rack: game.rack } : move
+  return { ...game, moves: [...game.moves, logged], rack: rackAfter }
+}
+
 // Remove the last move. If it was my play, put its tiles back on the rack (up to 7).
 export function undoLastMove(game) {
   if (!game.moves.length) return game

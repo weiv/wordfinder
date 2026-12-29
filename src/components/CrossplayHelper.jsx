@@ -5,7 +5,7 @@ import {
   generateMoves, rankMoves, emptyBoard, applyPlay, blankFixes, shiftFix, shiftMoves, unseenTiles, bagCount, overdrawn, formatPlay, tileValue,
 } from '../crossplay/index.js'
 import {
-  newGame, loadGames, saveGames, undoLastMove, setReported as withReportedScore, setMoveWord,
+  newGame, loadGames, saveGames, addMove, undoLastMove, setReported as withReportedScore, setMoveWord,
   loadArchive, archiveGame, removeArchived, reopenArchived, flipMovePlayer,
 } from './crossplayStorage.js'
 import CrossplayBoard from './CrossplayBoard'
@@ -261,7 +261,7 @@ export default function CrossplayHelper({ showHelp, resetRef }) {
   }
 
   function logMove(move, rackAfter) {
-    updateGame(g => ({ ...g, moves: [...g.moves, move], rack: rackAfter ?? g.rack }))
+    updateGame(g => addMove(g, move, rackAfter))
     setPlayerOverride(null)
     setSelected(null)
   }
@@ -439,7 +439,7 @@ export default function CrossplayHelper({ showHelp, resetRef }) {
             <div className="text-xs text-gray-600 bg-gray-50 border border-gray-200 rounded p-2 space-y-1">
               <p><b>Log every move</b>, yours and your opponent's: tap the square where the word starts (tap it again to switch ▶ across / ▼ down), then type only the new letters — tiles already on the board are skipped. Press <b>?</b> before a letter to mark it as a blank.</p>
               <p>Optionally adjust the score with ▲▼ to what Crossplay showed (hold to repeat); if it differs from the app's score the move gets a ⚠ and the totals use Crossplay's number.</p>
-              <p><b>Your rack</b>: tap it and type your tiles (<b>?</b> = blank). The best plays appear below, ranked by score plus how good the tiles you keep are. Tap one to preview it, then <b>Play</b> to log it — then type the tiles you drew.</p>
+              <p><b>Your rack</b>: tap it and type your tiles (<b>?</b> = blank). The best plays appear below, ranked by score plus how good the tiles you keep are. Tap one to preview it, then <b>Play</b> to log it — then type the tiles you drew. Your rack is saved with each move, so type it <b>before</b> logging your play if you want to analyze the game later.</p>
               <p>Positions: across plays are row-then-column (<b>8H</b>), down plays column-then-row (<b>H8</b>). Underlined letters are blanks.</p>
               <p>Wrong player on a move? Open <b>Moves</b> and tap the name to switch it, or <b>⇄ Swap all</b> if every move is the wrong way round.</p>
               <p><b>Reset</b> saves the game under <b>Saved</b> before clearing it; open a saved game to review it as a new tab.</p>
