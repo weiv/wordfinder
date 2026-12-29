@@ -1,6 +1,6 @@
 # Crossplay: rank moves by simulated replies, tuned from saved games — design
 
-Date: 2026-12-28 · Status: Part 1 approved by the user and built; the rest is a draft for approval
+Date: 2026-12-28 · Status: approved by the user 2026-12-28; Part 1 built
 
 Decisions marked **(user)** are what the user asked for or picked. Everything else is a
 proposal made while writing this up.
