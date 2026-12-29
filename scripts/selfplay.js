@@ -1,6 +1,6 @@
 // Play two ways of ranking Crossplay moves against each other, to see which wins more.
-//   bun scripts/selfplay.js run <a> <b> [--pairs 200] [--weight 0.7]
-//   bun scripts/selfplay.js report [--weight 0.7]
+//   bun scripts/selfplay.js run <a> <b> [--pairs 200] [--weight 0.8]
+//   bun scripts/selfplay.js report [--weight 0.8]
 // Rankers: current, final, leave, replies, both, human (see lib/rankers.js). The one being
 // tested goes first; current or human goes last. `--weight` is the share of the best reply
 // that opponents score: what `replies` and `both` charge for a reply, and what `human` is

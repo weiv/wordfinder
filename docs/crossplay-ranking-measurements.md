@@ -53,3 +53,6 @@ test was added before the long runs, when a review showed the rule alone was a g
   seconds, so a slow phone gets part of the benefit.
 - With no legal play, self-play swaps the whole rack if the bag has at least 7 tiles. No
   ranking weighs a swap against a play.
+- On a final turn that still gets a reply, the app picks its 30 candidates by score, while
+  the measured ranker picked them by score plus leave. In 150 such turns the top play
+  differed in 4, each time with a higher value for the app's choice.

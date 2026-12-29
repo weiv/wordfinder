@@ -14,7 +14,7 @@ import fixture from '../../src/crossplay/fixtures/screenshot-game.json'
 const SLOW = 120000 // ms, for tests that simulate
 
 const lexicon = createLexicon(WORDS)
-const makeGame = (moves, id = 'g1') => ({ id, name: 'Fixture', opponent: 'RudiB', rack: '', moves, createdAt: '2026-11-27' })
+const makeGame = (moves, id = 'g1') => ({ id, name: 'Fixture', opponent: 'Sam', rack: '', moves, createdAt: '2026-11-27' })
 const withRack = (moves, index, rack) => moves.map((m, i) => (i === index ? { ...m, rack } : m))
 const allBlanks = BLANK.repeat(3)
 const opponentsHoldBlanks = moves => withRack(withRack(moves, 1, allBlanks), 3, allBlanks)
