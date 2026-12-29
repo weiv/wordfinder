@@ -6,7 +6,6 @@ import { TILE_COUNTS, RACK_SIZE } from './rules.js'
 import { applyPlay, replay } from './board.js'
 import { unseenTiles, overdrawn } from './tiles.js'
 import { createReplyFinder } from './movegen.js'
-import { leaveValue } from './ranking.js'
 
 const FIRST_ROUND_RACKS = 5   // for every play
 const SECOND_ROUND_RACKS = 25 // more, for the finalists
@@ -76,9 +75,13 @@ const better = (a, b) => b.value - a.value || b.score - a.score || compare(a.wor
 // with its value, average reply and number of racks; `racks` is the finalists' number.
 // Returns null if the rack can't exist on this board, or if `deadline` (on the clock
 // `now`) passes before every play has had its first racks.
+// Racks with a blank are slow to search, so a run cut off by `deadline` is likelier to drop
+// one, and its average replies lean slightly low. Measurements must run without a deadline.
+// `leaveOf` has no default: a forgotten one would quietly rank by the wrong strategy.
 export function simulateReplies({
-  board, rack, plays, lexicon, blockWeight, phase, leaveOf = leaveValue, deadline = Infinity, now = Date.now,
+  board, rack, plays, lexicon, blockWeight, phase, leaveOf, deadline = Infinity, now = Date.now,
 }) {
+  if (typeof leaveOf !== 'function') throw new TypeError('simulateReplies: leaveOf must be a function')
   if (overdrawn(board, rack).length > 0) return null
   if (plays.length === 0) return { plays: [], racks: 0 }
 

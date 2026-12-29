@@ -203,7 +203,7 @@ test('known opponent rack: one exact search per play', () => {
   expect(bagCount(late, racks[mover])).toBe(0)
   const plays = rankMoves(generateMoves(late, racks[mover], lexicon), 30)
   expect(plays.length).toBeGreaterThan(10) // more than the finalists, so "all candidates" is tested
-  const result = simulateReplies({ board: late, rack: racks[mover], plays, lexicon, blockWeight: 1, phase: gamePhase(moves, mover) })
+  const result = simulateReplies({ board: late, rack: racks[mover], plays, lexicon, blockWeight: 1, phase: gamePhase(moves, mover), leaveOf: leaveValue })
   expect(result.racks).toBe(1)
   expect(result.plays.length).toBe(plays.length)
   for (const p of result.plays) {
@@ -215,7 +215,7 @@ test('known opponent rack: one exact search per play', () => {
 }, SLOW)
 
 test('phase: replies and the leave are left out when they do not count', () => {
-  const run = phase => simulateReplies({ ...position, plays: top30, phase, leaveOf: undefined, deadline: 0 }) // no searches, so no deadline
+  const run = phase => simulateReplies({ ...position, plays: top30, phase, leaveOf: leaveValue, deadline: 0 }) // no searches, so no deadline
   const noReply = run({ replyCounts: false, leaveCounts: true })
   expect(noReply.racks).toBe(0)
   expect(noReply.plays.length).toBe(30)
@@ -248,6 +248,12 @@ test('a rack that cannot exist gives null, and no plays gives an empty result', 
   expect(plays.length).toBeGreaterThan(0)
   expect(simulateReplies({ ...position, board: emptyBoard(), rack: 'QQQEEEE', plays })).toBe(null)
   expect(simulateReplies({ ...position, plays: [] })).toEqual({ plays: [], racks: 0 })
+})
+
+test('leaving out leaveOf throws, even when the leave does not count', () => {
+  const { leaveOf, ...rest } = position
+  expect(() => simulateReplies({ ...rest, plays: top30 })).toThrow(TypeError)
+  expect(() => simulateReplies({ ...rest, plays: [], phase: none })).toThrow('leaveOf')
 })
 
 test('the shipped strategy still ranks without replies', () => {
