@@ -1,6 +1,6 @@
 # Crossplay: rank moves by simulated replies, tuned from saved games — design
 
-Date: 2026-12-28 · Status: draft for approval
+Date: 2026-12-28 · Status: Part 1 approved by the user and built; the rest is a draft for approval
 
 Decisions marked **(user)** are what the user asked for or picked. Everything else is a
 proposal made while writing this up.
@@ -176,12 +176,16 @@ FORGAVE   L4 down     keeps I    reply 44    22
   pair with its standard error, and the win rate.
 - Two opponents: today's ranker, and a "human-like" one that overlooks plays at random
   often enough to match the measured opponent ratio.
-- **Adopting a change:** the average margin must be above zero by at least two standard
-  errors, against both opponents. Start with 200 pairs and go up to 500 if unclear; still
-  unclear means not adopted. From the probe's timing, 200 pairs should take a few hours
-  against one opponent, run in the background.
+- **Adopting a change** takes both of these, each by at least two standard errors:
+  - It beats today's ranker head to head (average margin above zero).
+  - Against the human-like opponent, it wins by more than today's ranker does on the
+    same deals. (Beating that opponent alone proves nothing; today's ranker does too.)
+- Start with 200 pairs and go up to 500 if unclear; still unclear means not adopted. From
+  the probe's timing, 200 pairs should take a few hours per matchup, run in the background.
 - Reply simulation and the new leave values are tested **separately**, so one can't hide
-  the other being harmful.
+  the other being harmful. If both pass, the combination is tested the same way against
+  today's ranker before it ships. If the combination fails, only the one with the larger
+  head-to-head margin ships.
 
 If reply simulation fails the test, it does not become the default, and the user is told
 what was measured.
