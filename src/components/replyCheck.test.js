@@ -1,5 +1,5 @@
-import { test, expect, jest } from 'bun:test'
-import { canCheck, checkKey, shownMoves, createChecker, CHECK_MS, GRACE_MS } from './replyCheck.js'
+import { test, expect, jest, spyOn } from 'bun:test'
+import { canCheck, checkKey, pageAfter, needsCheck, shownMoves, createChecker, CHECK_MS, GRACE_MS } from './replyCheck.js'
 import { replay } from '../crossplay/index.js'
 import game from '../crossplay/fixtures/screenshot-game.json'
 
@@ -83,6 +83,43 @@ test("shownMoves: another position's result is never shown", () => {
   }
 })
 
+// needsCheck, and the page being hidden and shown
+
+const start = { visible: true, visit: 0 }
+const hidden = pageAfter(start, false)
+const back = pageAfter(hidden, true)
+const none = { key: null, result: null, visit: null }
+const failed = { key: 'k', result: null, visit: start.visit } // from a check started at `start`
+const needs = (page, outcome, more) => needsCheck({ enabled: true, key: 'k', page, outcome, ...more })
+
+test('needsCheck: a position without an outcome, if checking is enabled', () => {
+  expect(needs(start, none)).toBe(true)
+  expect(needs(start, { key: 'other', result, visit: 0 })).toBe(true)
+  expect(needs(start, none, { enabled: false })).toBe(false)
+})
+
+test('needsCheck: hiding the page abandons a running check, and showing it starts another', () => {
+  expect(needs(hidden, none)).toBe(false)
+  expect(needs(back, none)).toBe(true)
+  expect(back.visit).not.toBe(start.visit) // so a check that ran on while hidden is replaced
+})
+
+test('needsCheck: a check that failed around a hidden page is retried on return', () => {
+  expect(needs(hidden, failed)).toBe(false)
+  expect(needs(back, failed)).toBe(true) // whether it ended before or just after the return
+  expect(needs(pageAfter(start, true), failed)).toBe(true) // the hiding went unnoticed
+})
+
+test('needsCheck: a check that failed while visible is not retried', () => {
+  expect(needs(start, failed)).toBe(false)
+  expect(needs(back, { ...failed, visit: back.visit })).toBe(false) // nor is a failed retry
+})
+
+test('needsCheck: a finished result is kept through hiding and showing', () => {
+  const finished = { key: 'k', result, visit: start.visit }
+  for (const page of [start, hidden, back]) expect(needs(page, finished)).toBe(false)
+})
+
 // createChecker, with a stand-in for the worker
 
 function setup() {
@@ -127,10 +164,17 @@ test('createChecker: an idle worker is reused, a busy one is replaced', () => {
   expect(outcomes.map(o => o.key)).toEqual(['a', 'c'])
 })
 
+// Runs `fn` and returns what it passed to console.warn.
+function warningsFrom(fn) {
+  const warn = spyOn(console, 'warn').mockImplementation(() => {})
+  try { fn(); return warn.mock.calls } finally { warn.mockRestore() }
+}
+
 test('createChecker: a worker that fails ends without a result, and the next check gets a new one', () => {
   const { workers, outcomes, start } = setup()
   start('a')
-  workers[0].onerror()
+  const warnings = warningsFrom(() => workers[0].onerror({ message: 'out of memory' }))
+  expect(warnings).toEqual([['Reply check failed:', 'out of memory']])
   expect(outcomes).toEqual([{ key: 'a', result: null }])
   expect(workers[0].ended).toBe(true)
   start('b')
@@ -139,8 +183,10 @@ test('createChecker: a worker that fails ends without a result, and the next che
 
 test('createChecker: no result where workers cannot be started', () => {
   const outcomes = []
-  const checker = createChecker(() => { throw new ReferenceError('Worker is not defined') })
-  checker.start({ key: 'a' }, outcome => outcomes.push(outcome))
+  const error = new ReferenceError('Worker is not defined')
+  const checker = createChecker(() => { throw error })
+  const warnings = warningsFrom(() => checker.start({ key: 'a' }, outcome => outcomes.push(outcome)))
+  expect(warnings).toEqual([['Reply check failed:', error]])
   expect(outcomes).toEqual([{ key: 'a', result: null }])
 })
 

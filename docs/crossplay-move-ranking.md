@@ -64,6 +64,10 @@ without replies: `docs/crossplay-ranking-measurements.md`.
   scores and new names don't, since they leave the board and rack as they were.
 - It stops 6 seconds after it starts, loading the dictionary included, and uses the racks
   finished so far. If the first round isn't done, or the worker fails, the first list stays.
+- Leaving the page (another app or tab) abandons a running check, because the phone may
+  suspend it while the 6 seconds run on. Coming back starts it again, and also retries a
+  check that ended without a result. While the page stays on screen, one that ran out of
+  time isn't retried. A finished check stays.
 - While a play is previewed the order holds, and the header keeps saying "checking
   replies…". The list is sorted when the preview closes.
 

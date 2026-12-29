@@ -30,7 +30,8 @@ often enough to score 80% of the best available.
 | simulated replies vs human-like | 200 | +88.1 (3.3) |
 
 A change is adopted when both gains are at least two standard errors above zero. "Against
-human-like" is the gain over the baseline on the same deals.
+human-like" is the gain over the baseline on the same deals. It uses only the deals both runs
+share, so it differs from subtracting the margins in the table above.
 
 | Change | Baseline | Head to head / against today's | Against human-like | Adopted |
 |---|---|---|---|---|
