@@ -3,7 +3,8 @@
 // Board = Cell[225] (index row*15+col), Cell = null | { letter: 'A'–'Z', blank: boolean }
 // Play  = { row, col, dir: 'across'|'down', word }  — word spans the whole contiguous
 //         line including tiles already on the board; a lowercase letter is a blank.
-// Move  = { player: 'me'|'opp', kind: 'play'|'swap'|'pass', ...Play, reported?: number }
+// Move  = { player: 'me'|'opp', kind: 'play'|'swap'|'pass', ...Play, reported?: number,
+//           rack?: my rack before the move, '?' = blank }
 
 import { SIZE, CENTER, RACK_SIZE, SWEEP_BONUS, TILE_COUNTS, premiumAt, tileValue } from './rules.js'
 

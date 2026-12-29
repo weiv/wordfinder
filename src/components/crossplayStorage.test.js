@@ -1,6 +1,6 @@
 import { test, expect } from 'bun:test'
 import {
-  newGame, loadGames, saveGames, undoLastMove, setReported, setMoveWord, GAMES_KEY, ACTIVE_KEY,
+  newGame, loadGames, saveGames, undoLastMove, addMove, setReported, setMoveWord, GAMES_KEY, ACTIVE_KEY,
   loadArchive, archiveGame, removeArchived, reopenArchived, ARCHIVE_KEY, ARCHIVE_MAX, flipMovePlayer,
 } from './crossplayStorage.js'
 
@@ -154,4 +154,41 @@ test('flipMovePlayer flips one move, or all moves, and the totals follow', async
   const { totals } = replay(one.moves)
   expect(totals).toEqual({ me: 0, opp: replay(g.moves).totals.me })
   expect(flipMovePlayer(g).moves.map(m => m.player)).toEqual(['opp', 'me'])
+})
+
+const CAT = { player: 'me', kind: 'play', row: 7, col: 7, dir: 'across', word: 'CAT' }
+
+test('addMove stores the rack held before the move, on either player\'s moves', () => {
+  let g = { ...newGame('A'), rack: 'CATERS?' }
+  g = addMove(g, CAT, 'ERS?')
+  expect(g.moves).toEqual([{ ...CAT, rack: 'CATERS?' }])
+  expect(g.rack).toBe('ERS?')
+  g = addMove(g, { player: 'opp', kind: 'swap' })
+  expect(g.moves[1]).toEqual({ player: 'opp', kind: 'swap', rack: 'ERS?' })
+  expect(g.rack).toBe('ERS?') // unchanged unless a new rack is given
+})
+
+test('addMove: playing the last tiles empties the rack; no rack means no rack field', () => {
+  const g = addMove({ ...newGame('A'), rack: 'CAT' }, CAT, '')
+  expect(g.rack).toBe('')
+  const next = addMove(g, { player: 'opp', kind: 'pass' })
+  expect('rack' in next.moves[1]).toBe(false)
+})
+
+test('stored racks survive fixes, saving, archiving and reopening; undo still works', async () => {
+  const { shiftMoves } = await import('../crossplay/board.js')
+  const g = addMove({ ...newGame('A'), rack: 'CATERS?' }, CAT, 'ERS?')
+  const racks = game => game.moves.map(m => m.rack)
+  expect(racks(flipMovePlayer(g))).toEqual(['CATERS?'])
+  expect(racks(setReported(g, 0, 9))).toEqual(['CATERS?'])
+  expect(racks(setReported(setReported(g, 0, 9), 0, null))).toEqual(['CATERS?'])
+  expect(racks(setMoveWord(g, 0, 'CaT'))).toEqual(['CATERS?'])
+  expect(shiftMoves(g.moves, 1, 0)[0].rack).toBe('CATERS?')
+  const s = memoryStorage()
+  saveGames(s, [g], g.id)
+  expect(racks(loadGames(s).games[0])).toEqual(['CATERS?'])
+  archiveGame(s, g)
+  expect(racks(reopenArchived(loadArchive(s)[0]))).toEqual(['CATERS?'])
+  expect(undoLastMove(g).moves).toEqual([])
+  expect([...undoLastMove(g).rack].sort().join('')).toBe([...'CATERS?'].sort().join(''))
 })
