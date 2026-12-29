@@ -7,7 +7,9 @@ import {
 import {
   newGame, loadGames, saveGames, addMove, undoLastMove, setReported as withReportedScore, setMoveWord,
   loadArchive, archiveGame, removeArchived, reopenArchived, flipMovePlayer,
+  buildExport, exportFileName,
 } from './crossplayStorage.js'
+import { shareOrDownload } from './exportFile.js'
 import CrossplayBoard from './CrossplayBoard'
 import ScrabbleTile from './ScrabbleTile'
 import useHoldRepeat from './useHoldRepeat'
@@ -110,15 +112,19 @@ function GamePill({ game, isActive, isPendingDelete, onTap, onLongPress, onConfi
 }
 
 // Saved (archived) games: tap Open to reopen one as a new game tab for analysis.
-function SavedGames({ archive, onOpen, onRemove, onClose }) {
+function SavedGames({ archive, onOpen, onRemove, onExport, onClose }) {
   const [pending, setPending] = useState(null)
   const fmt = iso => new Date(iso).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })
   return (
     <div className="text-sm border border-gray-300 rounded">
       <div className="flex items-center justify-between px-2 py-1 bg-gray-100 border-b border-gray-300">
         <b className="text-xs uppercase tracking-wide text-gray-600">Saved games</b>
-        <button onClick={onClose} aria-label="Close saved games" className="w-6 h-6 text-gray-500">✕</button>
+        <span className="flex items-center gap-1">
+          <button onClick={onExport} className="px-2 py-0.5 rounded bg-gray-200 text-xs font-bold text-gray-700">Export</button>
+          <button onClick={onClose} aria-label="Close saved games" className="w-6 h-6 text-gray-500">✕</button>
+        </span>
       </div>
+      {archive.length === 0 && <p className="px-2 py-2 text-xs text-gray-500">No saved games yet.</p>}
       <ul className="max-h-60 overflow-y-auto divide-y divide-gray-200">
         {archive.map((g, i) => {
           const { totals } = replay(g.moves)
@@ -380,6 +386,11 @@ export default function CrossplayHelper({ showHelp, resetRef }) {
     setRenaming(null)
   }
 
+  // Called straight from the click: the Share API needs the user gesture, so no awaits before it.
+  const exportGames = () => {
+    shareOrDownload(exportFileName(), JSON.stringify(buildExport(state.games, archive), null, 2))
+  }
+
   if (resetRef) resetRef.current = () => setConfirmReset(true)
 
   const keyBtn = 'flex-1 min-w-0 h-9 sm:h-10 rounded text-xs font-bold select-none'
@@ -410,7 +421,7 @@ export default function CrossplayHelper({ showHelp, resetRef }) {
                 onCancelDelete={() => setPendingDelete(null)} />
             )
           ))}
-          {archive.length > 0 && (
+          {(archive.length > 0 || state.games.some(g => g.moves.length)) && (
             <button onClick={() => setShowArchive(v => !v)}
               className={`flex-shrink-0 px-3 h-6 rounded-full text-xs font-semibold select-none ${
                 showArchive ? 'bg-gray-600 text-white' : 'bg-gray-100 text-gray-500 border border-gray-300 active:bg-gray-300'
@@ -442,6 +453,7 @@ export default function CrossplayHelper({ showHelp, resetRef }) {
               <p><b>Your rack</b>: tap it and type your tiles (<b>?</b> = blank). The best plays appear below, ranked by score plus how good the tiles you keep are. Tap one to preview it, then <b>Play</b> to log it — then type the tiles you drew. Your rack is saved with each move, so type it <b>before</b> logging your play if you want to analyze the game later.</p>
               <p>Positions: across plays are row-then-column (<b>8H</b>), down plays column-then-row (<b>H8</b>). Underlined letters are blanks.</p>
               <p>Wrong player on a move? Open <b>Moves</b> and tap the name to switch it, or <b>⇄ Swap all</b> if every move is the wrong way round.</p>
+              <p><b>Export</b> (under Saved) writes all your games to one file for analysis.</p>
               <p><b>Reset</b> saves the game under <b>Saved</b> before clearing it; open a saved game to review it as a new tab.</p>
               <p><b>Whole board off by a square?</b> If the first word was placed one square off, every score disagrees with Crossplay's; once you've entered Crossplay's scores the app offers a <b>Shift</b> fix.</p>
               <p><b>Blanks:</b> in Crossplay a tile showing <b>0</b> is a blank. Forgot to mark one? Open <b>Moves</b> and tap the word to toggle its tiles, or use the suggested fix when Crossplay's score differs.</p>
@@ -460,7 +472,7 @@ export default function CrossplayHelper({ showHelp, resetRef }) {
           )}
 
           {showArchive && (
-            <SavedGames archive={archive} onOpen={openArchived}
+            <SavedGames archive={archive} onOpen={openArchived} onExport={exportGames}
               onRemove={i => setArchive(removeArchived(localStorage, i))}
               onClose={() => setShowArchive(false)} />
           )}
