@@ -71,7 +71,7 @@ export function createChecker(startWorker) {
     try {
       worker ??= startWorker()
       worker.onmessage = e => { if (e.data.key === request.key) finish(e.data.result) }
-      worker.onerror = e => fail(e.message ?? e) // a file that fails to load has no message
+      worker.onerror = e => fail(e.message || e) // a file that fails to load has no message
       worker.postMessage({ ...request, deadline: Date.now() + CHECK_MS })
     } catch (error) {
       fail(error)

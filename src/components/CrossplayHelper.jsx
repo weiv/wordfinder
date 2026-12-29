@@ -16,6 +16,7 @@ import ScrabbleTile from './ScrabbleTile'
 import useHoldRepeat from './useHoldRepeat'
 import useReplyCheck from './useReplyCheck'
 import { canCheck } from './replyCheck.js'
+import { moveTarget, targetStillValid } from './moveEdit.js'
 
 // The lexicon is immutable, so build it once per page load and share it across mounts.
 let lexiconCache = null
@@ -200,8 +201,17 @@ export default function CrossplayHelper({ showHelp, resetRef }) {
   const [reported, setReported] = useState('')
   const [confirmUnknown, setConfirmUnknown] = useState(false)
   const [selected, setSelected] = useState(null)     // playKey of the previewed suggestion
-  const [blankEdit, setBlankEdit] = useState(null)   // index of the logged move whose blanks are being edited
-  const [scoreEntry, setScoreEntry] = useState(null) // { index, value }: entering Crossplay's score for a logged move
+  // Both point at one logged move (moveTarget); they close themselves when that move is gone.
+  const [blankEditRaw, setBlankEdit] = useState(null)   // { gameId, index, sig }: blanks of a logged move being edited
+  const [scoreEntryRaw, setScoreEntry] = useState(null) // { gameId, index, sig, value }: entering Crossplay's score
+  const blankTarget = targetStillValid(blankEditRaw, game) ? blankEditRaw : null
+  const blankEdit = blankTarget ? blankTarget.index : null
+  const scoreEntry = targetStillValid(scoreEntryRaw, game) ? scoreEntryRaw : null
+  useEffect(() => {
+    // Switch, create, delete, reopen, Undo, Reset and a storage re-sync all land here.
+    if (blankEditRaw && !blankTarget) setBlankEdit(null)
+    if (scoreEntryRaw && !scoreEntry) setScoreEntry(null)
+  })
   const [showLog, setShowLog] = useState(false)
   const [showUnseen, setShowUnseen] = useState(false)
   const [confirmReset, setConfirmReset] = useState(false)
@@ -301,8 +311,9 @@ export default function CrossplayHelper({ showHelp, resetRef }) {
 
   function playSuggestion(p) {
     const { row, col, dir, word } = p
-    logMove({ player: 'me', kind: 'play', row, col, dir, word }, removeRackTiles(game.rack, p.tiles))
-    setScoreEntry({ index: game.moves.length, value: String(p.score) }) // offer to record Crossplay's score
+    const move = { player: 'me', kind: 'play', row, col, dir, word }
+    logMove(move, removeRackTiles(game.rack, p.tiles))
+    setScoreEntry({ ...moveTarget(game, game.moves.length, move), value: String(p.score) }) // offer to record Crossplay's score
   }
 
   function saveScoreEntry() {
@@ -655,7 +666,7 @@ export default function CrossplayHelper({ showHelp, resetRef }) {
                         onClick={() => updateGame(g => flipMovePlayer(g, i))}>{who}</button>
                       {m.kind === 'play'
                         ? <>
-                            <button title="Mark blanks" onClick={() => setBlankEdit(blankEdit === i ? null : i)}><Word word={m.word} /></button>
+                            <button title="Mark blanks" onClick={() => setBlankEdit(blankEdit === i ? null : moveTarget(game, i))}><Word word={m.word} /></button>
                             <span className="text-gray-500">{formatPlay(m)}</span>
                           </>
                         : <span className="italic text-gray-500">{m.kind}</span>}
@@ -663,7 +674,7 @@ export default function CrossplayHelper({ showHelp, resetRef }) {
                       {r.mismatch && <span className="text-amber-700">⚠ app {r.score}</span>}
                       <button className="ml-auto font-bold underline decoration-dotted"
                         title="Enter the score Crossplay showed"
-                        onClick={() => setScoreEntry({ index: i, value: String(m.reported ?? r.score) })}>{r.counted}</button>
+                        onClick={() => setScoreEntry({ ...moveTarget(game, i), value: String(m.reported ?? r.score) })}>{r.counted}</button>
                     </li>
                   )
                   const fixes = r.mismatch && m.kind === 'play' && !shift ? blankFixes(boardsBefore[i], m, m.reported).slice(0, 3) : []
