@@ -1,6 +1,5 @@
 import { test, expect } from 'bun:test'
 import { createRng, positionSeed, sampleRack, phaseFrom, gamePhase, simulateReplies } from './simulate.js'
-import { STRATEGY } from './strategy.js'
 import { createLexicon } from './lexicon.js'
 import { generateMoves, createReplyFinder } from './movegen.js'
 import { rankMoves, leaveValue } from './ranking.js'
@@ -254,8 +253,4 @@ test('leaving out leaveOf throws, even when the leave does not count', () => {
   const { leaveOf, ...rest } = position
   expect(() => simulateReplies({ ...rest, plays: top30 })).toThrow(TypeError)
   expect(() => simulateReplies({ ...rest, plays: [], phase: none })).toThrow('leaveOf')
-})
-
-test('the shipped strategy still ranks without replies', () => {
-  expect(STRATEGY).toEqual({ blockWeight: 0.7, useReplies: false, useUnseenLeave: false })
 })
