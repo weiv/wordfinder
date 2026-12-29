@@ -10,7 +10,8 @@ function downloadFile(name, text) {
   document.body.appendChild(a)
   a.click()
   a.remove()
-  URL.revokeObjectURL(url)
+  // Revoking at once can cancel the download in Safari; give it time to start.
+  setTimeout(() => URL.revokeObjectURL(url), 10000)
 }
 
 export async function shareOrDownload(name, text, env = { navigator: globalThis.navigator, download: downloadFile }) {
