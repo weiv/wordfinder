@@ -1,5 +1,5 @@
 import { test, expect } from 'bun:test'
-import { generateMoves } from './movegen.js'
+import { generateMoves, createReplyFinder } from './movegen.js'
 import { createLexicon } from './lexicon.js'
 import { replay, evaluatePlay, playFromPlacement, emptyBoard, cellAt } from './board.js'
 import { CENTER } from './rules.js'
@@ -86,5 +86,18 @@ test('empty board with two blanks: completes quickly and every play covers the c
     const r = evaluatePlay(emptyBoard(), p, fullLex)
     expect(r.ok).toBe(true)
     expect(r.placed.some(t => t.row === CENTER && t.col === CENTER)).toBe(true)
+  }
+})
+
+test("createReplyFinder matches generateMoves' best score", () => {
+  const racks = ['EGROFVI', 'AEINRST', 'QVVUUII', '?AEIRST', '??AEIRS', 'E', '']
+  const boards = [emptyBoard(), replay(game.moves).board]
+  for (const board of boards) {
+    const find = createReplyFinder(board, fullLex) // one finder for every rack: no state may leak between calls
+    for (const rack of racks) {
+      const best = generateMoves(board, rack, fullLex).reduce((m, p) => Math.max(m, p.score), 0)
+      expect(find(rack)).toBe(best)
+    }
+    for (const rack of racks) expect(find(rack)).toBe(find(rack)) // and repeat calls agree
   }
 })

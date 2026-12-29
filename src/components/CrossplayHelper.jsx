@@ -3,6 +3,7 @@ import { WORDS } from '../data/words'
 import {
   SIZE, RACK_SIZE, BLANK, createLexicon, replay, evaluatePlay, playFromPlacement,
   generateMoves, rankMoves, emptyBoard, applyPlay, blankFixes, shiftFix, shiftMoves, unseenTiles, bagCount, overdrawn, formatPlay, tileValue,
+  gamePhase, leaveValue, STRATEGY,
 } from '../crossplay/index.js'
 import {
   newGame, loadGames, saveGames, addMove, undoLastMove, setReported as withReportedScore, setMoveWord,
@@ -13,6 +14,9 @@ import { shareOrDownload } from './exportFile.js'
 import CrossplayBoard from './CrossplayBoard'
 import ScrabbleTile from './ScrabbleTile'
 import useHoldRepeat from './useHoldRepeat'
+import useReplyCheck from './useReplyCheck'
+import { canCheck } from './replyCheck.js'
+import { moveTarget, targetStillValid } from './moveEdit.js'
 
 // The lexicon is immutable, so build it once per page load and share it across mounts.
 let lexiconCache = null
@@ -20,6 +24,8 @@ const getLexicon = () => (lexiconCache ??= createLexicon(WORDS))
 
 const KB_ROWS = ['QWERTYUIOP', 'ASDFGHJKL', 'ZXCVBNM'].map(r => r.split(''))
 const MAX_SUGGESTIONS = 30
+
+const CHECK_LABELS = { idle: '', checking: ' · checking replies…', done: ' · replies checked' }
 
 const ERRORS = {
   'no-center': 'The first word must cover the centre square.',
@@ -195,8 +201,17 @@ export default function CrossplayHelper({ showHelp, resetRef }) {
   const [reported, setReported] = useState('')
   const [confirmUnknown, setConfirmUnknown] = useState(false)
   const [selected, setSelected] = useState(null)     // playKey of the previewed suggestion
-  const [blankEdit, setBlankEdit] = useState(null)   // index of the logged move whose blanks are being edited
-  const [scoreEntry, setScoreEntry] = useState(null) // { index, value }: entering Crossplay's score for a logged move
+  // Both point at one logged move (moveTarget); they close themselves when that move is gone.
+  const [blankEditRaw, setBlankEdit] = useState(null)   // { gameId, index, sig }: blanks of a logged move being edited
+  const [scoreEntryRaw, setScoreEntry] = useState(null) // { gameId, index, sig, value }: entering Crossplay's score
+  const blankTarget = targetStillValid(blankEditRaw, game) ? blankEditRaw : null
+  const blankEdit = blankTarget ? blankTarget.index : null
+  const scoreEntry = targetStillValid(scoreEntryRaw, game) ? scoreEntryRaw : null
+  useEffect(() => {
+    // Switch, create, delete, reopen, Undo, Reset and a storage re-sync all land here.
+    if (blankEditRaw && !blankTarget) setBlankEdit(null)
+    if (scoreEntryRaw && !scoreEntry) setScoreEntry(null)
+  })
   const [showLog, setShowLog] = useState(false)
   const [showUnseen, setShowUnseen] = useState(false)
   const [confirmReset, setConfirmReset] = useState(false)
@@ -231,14 +246,28 @@ export default function CrossplayHelper({ showHelp, resetRef }) {
   const lastPlayer = game.moves[game.moves.length - 1]?.player
   const player = playerOverride ?? (lastPlayer === 'me' ? 'opp' : 'me')
 
+  const phase = useMemo(() => gamePhase(game.moves), [game.moves])
+  // On my final turn the tiles I keep count for nothing.
   const suggestions = useMemo(
-    () => (game.rack ? rankMoves(generateMoves(board, game.rack, lexicon), MAX_SUGGESTIONS) : []),
-    [board, game.rack, lexicon],
+    () => (game.rack
+      ? rankMoves(generateMoves(board, game.rack, lexicon), MAX_SUGGESTIONS, phase.leaveCounts ? leaveValue : () => 0)
+      : []),
+    [board, game.rack, lexicon, phase],
   )
   const unseen = useMemo(() => unseenTiles(board, game.rack), [board, game.rack])
   const unseenTotal = Object.values(unseen).reduce((a, b) => a + b, 0)
   const bag = bagCount(board, game.rack)
   const tooMany = overdrawn(board, game.rack)
+  // The list on screen: `suggestions`, then the same plays re-sorted once replies are checked.
+  const { plays: bestMoves, status: checkStatus } = useReplyCheck({
+    board, rack: game.rack, phase, plays: suggestions,
+    enabled: STRATEGY.useReplies && phase.replyCounts
+      && canCheck({ rack: game.rack, bag, editing, plays: suggestions, overdrawn: tooMany }),
+    previewing: suggestions.some(p => playKey(p) === selected),
+  })
+  const selectedPlay = bestMoves.find(p => playKey(p) === selected) ?? null
+  // Close the preview when its play is no longer in the list.
+  useEffect(() => { if (selected != null && !selectedPlay) setSelected(null) }, [selected, selectedPlay])
 
   // Next empty square along the cursor line, skipping board tiles and draft tiles.
   function nextSquare(tiles = draft) {
@@ -254,7 +283,6 @@ export default function CrossplayHelper({ showHelp, resetRef }) {
   const cursorSq = editing === 'move' ? nextSquare() : null
   const draftPlay = draft.length ? playFromPlacement(board, draft) : null
   const draftEval = draftPlay ? evaluatePlay(board, draftPlay, lexicon) : null
-  const selectedPlay = selected != null ? suggestions.find(p => playKey(p) === selected) ?? null : null
   const preview = editing === 'move'
     ? draft
     : selectedPlay ? evaluatePlay(board, selectedPlay).placed : []
@@ -283,8 +311,9 @@ export default function CrossplayHelper({ showHelp, resetRef }) {
 
   function playSuggestion(p) {
     const { row, col, dir, word } = p
-    logMove({ player: 'me', kind: 'play', row, col, dir, word }, removeRackTiles(game.rack, p.tiles))
-    setScoreEntry({ index: game.moves.length, value: String(p.score) }) // offer to record Crossplay's score
+    const move = { player: 'me', kind: 'play', row, col, dir, word }
+    logMove(move, removeRackTiles(game.rack, p.tiles))
+    setScoreEntry({ ...moveTarget(game, game.moves.length, move), value: String(p.score) }) // offer to record Crossplay's score
   }
 
   function saveScoreEntry() {
@@ -450,7 +479,7 @@ export default function CrossplayHelper({ showHelp, resetRef }) {
             <div className="text-xs text-gray-600 bg-gray-50 border border-gray-200 rounded p-2 space-y-1">
               <p><b>Log every move</b>, yours and your opponent's: tap the square where the word starts (tap it again to switch ▶ across / ▼ down), then type only the new letters — tiles already on the board are skipped. Press <b>?</b> before a letter to mark it as a blank.</p>
               <p>Optionally adjust the score with ▲▼ to what Crossplay showed (hold to repeat); if it differs from the app's score the move gets a ⚠ and the totals use Crossplay's number.</p>
-              <p><b>Your rack</b>: tap it and type your tiles (<b>?</b> = blank). The best plays appear below, ranked by score plus how good the tiles you keep are. Tap one to preview it, then <b>Play</b> to log it — then type the tiles you drew. Your rack is saved with each move, so type it <b>before</b> logging your play if you want to analyze the game later.</p>
+              <p><b>Your rack</b>: tap it and type your tiles (<b>?</b> = blank). The best plays appear below, ranked by score plus how good the tiles you keep are. With a full rack the app then checks what your opponent could do next, which takes a few seconds, and sorts the list again. <b>reply 44</b> means their best answer to that play averages 44 points; lower is better for you. Tap one to preview it, then <b>Play</b> to log it — then type the tiles you drew. Your rack is saved with each move, so type it <b>before</b> logging your play if you want to analyze the game later.</p>
               <p>Positions: across plays are row-then-column (<b>8H</b>), down plays column-then-row (<b>H8</b>). Underlined letters are blanks.</p>
               <p>Wrong player on a move? Open <b>Moves</b> and tap the name to switch it, or <b>⇄ Swap all</b> if every move is the wrong way round.</p>
               <p><b>Export</b> (under Saved) writes all your games to one file for analysis.</p>
@@ -590,16 +619,18 @@ export default function CrossplayHelper({ showHelp, resetRef }) {
           {editing !== 'move' && game.rack && (
             <div className="flex flex-col">
               <div className="text-xs font-semibold text-gray-500 px-1 pb-1">
-                Best moves {suggestions.length === 0 && '— none found (swap?)'}
+                Best moves{bestMoves.length === 0 ? ' — none found (swap?)' : CHECK_LABELS[checkStatus]}
               </div>
-              {suggestions.map((p, i) => (
+              {bestMoves.map((p, i) => (
                 <div key={playKey(p)}
                   onClick={() => setSelected(selected === playKey(p) ? null : playKey(p))}
                   className={`flex items-center gap-2 px-2 py-1 text-sm rounded cursor-pointer ${selected === playKey(p) ? 'bg-amber-100' : i % 2 ? 'bg-gray-50' : ''}`}>
                   <Word word={p.word} />
-                  <span className="text-xs text-gray-500">{formatPlay(p)}</span>
+                  <span className="min-w-0 truncate text-xs text-gray-500">{formatPlay(p)}</span>
                   {p.sweep && <span className="text-[10px] font-bold text-red-600">SWEEP</span>}
-                  <span className="ml-auto text-xs text-gray-400">{p.leave ? `keeps ${p.leave}` : ''}</span>
+                  {/* takes only the room left over: long words cut it short first */}
+                  <span className="flex-1 min-w-0 truncate text-right text-xs text-gray-400">{p.leave ? `keeps ${p.leave}` : ''}</span>
+                  {p.reply != null && <span className="flex-shrink-0 text-xs text-gray-400">reply {Math.round(p.reply)}</span>}
                   <span className="w-8 text-right font-bold">{p.score}</span>
                   {selected === playKey(p) && (
                     <button onClick={e => { e.stopPropagation(); playSuggestion(p) }}
@@ -635,7 +666,7 @@ export default function CrossplayHelper({ showHelp, resetRef }) {
                         onClick={() => updateGame(g => flipMovePlayer(g, i))}>{who}</button>
                       {m.kind === 'play'
                         ? <>
-                            <button title="Mark blanks" onClick={() => setBlankEdit(blankEdit === i ? null : i)}><Word word={m.word} /></button>
+                            <button title="Mark blanks" onClick={() => setBlankEdit(blankEdit === i ? null : moveTarget(game, i))}><Word word={m.word} /></button>
                             <span className="text-gray-500">{formatPlay(m)}</span>
                           </>
                         : <span className="italic text-gray-500">{m.kind}</span>}
@@ -643,7 +674,7 @@ export default function CrossplayHelper({ showHelp, resetRef }) {
                       {r.mismatch && <span className="text-amber-700">⚠ app {r.score}</span>}
                       <button className="ml-auto font-bold underline decoration-dotted"
                         title="Enter the score Crossplay showed"
-                        onClick={() => setScoreEntry({ index: i, value: String(m.reported ?? r.score) })}>{r.counted}</button>
+                        onClick={() => setScoreEntry({ ...moveTarget(game, i), value: String(m.reported ?? r.score) })}>{r.counted}</button>
                     </li>
                   )
                   const fixes = r.mismatch && m.kind === 'play' && !shift ? blankFixes(boardsBefore[i], m, m.reported).slice(0, 3) : []

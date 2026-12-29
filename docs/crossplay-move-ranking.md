@@ -1,8 +1,9 @@
 # How Crossplay picks its "Best moves"
 
 This describes how the Crossplay tab chooses and orders the plays under **Best moves**:
-what it weighs, what it ignores, and where to change it. Code: `src/crossplay/movegen.js`
-(finding plays) and `src/crossplay/ranking.js` (ordering them).
+what it weighs, what it ignores, and where to change it. Code in `src/crossplay/`:
+`movegen.js` (finding plays), `ranking.js` (the first order), `simulate.js` (the opponent's
+replies) and `strategy.js` (the settings).
 
 ## Pipeline
 
@@ -10,13 +11,17 @@ what it weighs, what it ignores, and where to change it. Code: `src/crossplay/mo
 board (replayed from the move log) + your rack
         │
         ▼
-generateMoves  ── every legal play: word, position, score, tiles used, leave
+generateMoves    ── every legal play: word, position, score, tiles used, leave
         │
         ▼
-rankMoves      ── equity = score + leaveValue(leave), keep the top 30
+rankMoves        ── equity = score + leaveValue(leave), keep the top 30
         │
+        ├──────────► list on screen at once
         ▼
-Best moves list (shows score and "keeps …"; ordered by equity)
+simulateReplies  ── in a Web Worker, at most 6 seconds:
+        │           value = score + leaveValue(leave) − 0.8 × averageReply
+        ▼
+the same 30 plays, sorted again, each with its "reply …"
 ```
 
 1. **Generate every legal play.** `generateMoves` (Appel–Jacobson with cross-checks) finds
@@ -26,11 +31,52 @@ Best moves list (shows score and "keeps …"; ordered by equity)
 2. **Rate each play by equity.** `equity = score + leaveValue(leave)`. The score is the
    points now; the leave value is a rough guess, in points, of how much the kept tiles
    help or hurt future turns.
-3. **Keep the best 30.** `rankMoves(plays, 30)` keeps the top 30 by equity. Ties go to the
-   higher raw score, then alphabetical order.
+3. **Keep the best 30 and show them.** Ties go to the higher raw score, then alphabetical
+   order.
+4. **Check the replies**, then sort the 30 again by value. See below.
 
-The list shows the **raw score**, not the equity. So a play can sit above one with a
-higher score: it scores slightly less but keeps much better tiles.
+The list shows the **raw score**, not the equity or the value. So a play can sit above one
+with a higher score: it keeps better tiles, or gives the opponent less.
+
+## The opponent's reply
+
+`simulateReplies` deals the opponent racks from the tiles you haven't seen (not on the board
+or in your rack) and finds their highest-scoring reply to each play. The average is the
+**reply** shown in the list, and 0.8 of it comes off the play's value. A rack that can't
+play counts as 0.
+
+- **Why 0.8.** Real opponents miss things. In 24 saved games they scored 82% of their
+  average best reply.
+- **The same racks for every play**, so differences come from the plays, not the deal. The
+  deal depends only on the position: checking it again in full gives the same list.
+- **Two rounds.** All 30 plays face 5 racks. The best 10 of those face 25 more and are
+  listed first; the rest follow in their first-round order.
+- **Empty bag.** The opponent's rack is then known, so one search per play is exact.
+
+Self-play over 500 pairs of games put this about 10 points a game ahead of the ranking
+without replies: `docs/crossplay-ranking-measurements.md`.
+
+**In the app** (`replyCheck.js`, `useReplyCheck.js` and `replyWorker.js` in
+`src/components/`):
+
+- A check starts when the rack is complete (7 tiles, or fewer once the bag is empty) and no
+  rack or move is being typed. A new position, or starting to type, abandons it. Corrected
+  scores and new names don't, since they leave the board and rack as they were.
+- It stops 6 seconds after it starts, loading the dictionary included, and uses the racks
+  finished so far. If the first round isn't done, or the worker fails, the first list stays.
+- Leaving the page (another app or tab) abandons a running check, because the phone may
+  suspend it while the 6 seconds run on. Coming back starts it again, and also retries a
+  check that ended without a result. While the page stays on screen, one that ran out of
+  time isn't retried. A finished check stays.
+- While a play is previewed the order holds, and the header keeps saying "checking
+  replies…". The list is sorted when the preview closes.
+
+## The last turn
+
+Once the bag is empty each player has one turn left, and tiles you keep are not deducted.
+So on your last turn the leave counts for nothing. If the opponent has no turn after yours,
+there is no reply to check and the list is sorted by score alone. In self-play this rule
+alone was worth 1.4 points a game.
 
 ## The leave value
 
@@ -96,26 +142,29 @@ The result is rounded to 0.1.
 
 These are known gaps. Use your own judgement for them.
 
-- **Board openings and defence.** It doesn't check whether a play opens a triple-word
-  lane, a hook or a bingo line for the opponent.
-- **What is still unseen.** The leave table is fixed. It doesn't use the unseen-tile
-  count (for example, that all the U's are already out, which makes keeping Q worse).
+- **Anything after the opponent's reply.** It looks at your play and their answer, not at
+  your next turn. The leave value is the only stand-in for it.
+- **What your opponent's moves say about their rack.** Every unseen tile is equally likely
+  to be theirs, whatever they just played or swapped.
+- **What is still unseen, in the leave value.** The leave table is fixed: keeping Q costs
+  the same when all the U's are out. A version that used the unseen tiles was tested, and
+  its gain couldn't be told from luck, so the app doesn't use it.
+- **Plays outside the first 30.** Only those get their replies checked.
 - **Swaps and passes.** Only plays are ranked. If nothing is found the list says
   "none found (swap?)". It never weighs a swap against a weak play. A rough guide: when
   the best equity is low (say under 10) and the rack is clogged, consider swapping.
-- **The endgame.** When the bag is empty or nearly empty, the leave matters less and
-  going out first matters more. The ranking doesn't change for this, so late in the game
-  look at raw scores and at what the opponent can still do.
-- **Lookahead or simulation.** It looks one move ahead. It doesn't model the opponent's
-  rack or replies.
 
 ## Changing it
 
+- `src/crossplay/strategy.js` holds the weight of the reply (`blockWeight`) and the switch
+  for the check (`useReplies`). Measure a change with `scripts/selfplay.js`, and learn from
+  exported games with `scripts/analyze-games.js`.
+- The number of racks and finalists are constants at the top of `src/crossplay/simulate.js`;
+  the 6 seconds is `CHECK_MS` in `src/components/replyCheck.js`.
 - Tile values and penalties are constants at the top of `src/crossplay/ranking.js`
   (`TILE_LEAVE`, `DUPLICATE_PENALTY`, `BALANCE_PENALTY`, `Q_WITHOUT_U`).
 - `rankMoves` only needs each play's `score` and `leave`, so `leaveValue` can be swapped
-  for a better model (a learned leave table, or one that uses the unseen pool) without
-  touching move generation.
+  for a better model (such as a learned leave table) without touching move generation.
 - `src/crossplay/ranking.test.js` covers the intended behaviour: blank > S > 0 > Q; a
   30-point play keeping a blank beats 31 keeping `QUV`; ties break by score then word;
   ranking the top 30 matches a full sort and stays fast.

@@ -1,3 +1,5 @@
+import { TILE_COUNTS } from './rules.js'
+
 // Ranking plays by score plus a simple rack-leave estimate.
 // The leave heuristic is deliberately small and self-contained so it can be replaced.
 
@@ -13,7 +15,12 @@ const BALANCE_PENALTY = 2     // per vowel away from ~40% vowels
 const Q_WITHOUT_U = 3
 const VOWELS = new Set(['A', 'E', 'I', 'O', 'U'])
 
-export function leaveValue(leave) {
+const RACK_SIZE = 7
+
+// Worth in points of keeping `leave`. With `unseen` (tile -> count of tiles not yet seen,
+// as unseenTiles returns; missing keys count as 0) the Q and vowel-balance terms use what
+// can still be drawn; without it they use fixed assumptions.
+export function leaveValue(leave, unseen) {
   if (!leave) return 0
   let value = 0
   const seen = {}
@@ -27,8 +34,26 @@ export function leaveValue(leave) {
       if (VOWELS.has(t)) vowels++
     }
   }
-  if (letters >= 2) value -= BALANCE_PENALTY * Math.abs(vowels - Math.round(letters * 0.4))
-  if (seen.Q && !seen.U) value -= Q_WITHOUT_U
+  if (letters >= 2) {
+    if (unseen) {
+      const totalUnseen = Object.values(unseen).reduce((a, b) => a + b, 0)
+      const drawn = Math.min(RACK_SIZE - leave.length, Math.max(0, totalUnseen - RACK_SIZE))
+      let unseenVowels = 0
+      for (const v of VOWELS) unseenVowels += unseen[v] ?? 0
+      const expected = vowels + (drawn > 0 ? drawn * unseenVowels / totalUnseen : 0)
+      value -= BALANCE_PENALTY * Math.abs(expected - 0.4 * (leave.length + drawn))
+    } else {
+      value -= BALANCE_PENALTY * Math.abs(vowels - Math.round(letters * 0.4))
+    }
+  }
+  if (seen.Q && !seen.U) {
+    if (unseen) {
+      const share = ((unseen.U ?? 0) + (unseen['?'] ?? 0)) / (TILE_COUNTS.U + TILE_COUNTS['?'])
+      value -= Q_WITHOUT_U * (2 - share)
+    } else {
+      value -= Q_WITHOUT_U
+    }
+  }
   return Math.round(value * 10) / 10
 }
 
@@ -36,11 +61,11 @@ const better = (a, b) => b.equity - a.equity || b.score - a.score || a.word.loca
 
 // Rank plays by equity (score + leave value). With a limit, only the best `limit` plays
 // are kept (and copied), which keeps ranking tens of thousands of plays cheap.
-export function rankMoves(plays, limit = Infinity) {
+export function rankMoves(plays, limit = Infinity, leaveOf = leaveValue) {
   const leaveCache = new Map()
   const equityOf = p => {
     let lv = leaveCache.get(p.leave)
-    if (lv === undefined) { lv = leaveValue(p.leave); leaveCache.set(p.leave, lv) }
+    if (lv === undefined) { lv = leaveOf(p.leave); leaveCache.set(p.leave, lv) }
     return p.score + lv
   }
   if (!Number.isFinite(limit)) {

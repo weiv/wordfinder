@@ -1,6 +1,6 @@
 # Crossplay: rank moves by simulated replies, tuned from saved games — design
 
-Date: 2026-12-28 · Status: approved by the user 2026-12-28; Part 1 built
+Date: 2026-12-28 · Status: approved by the user 2026-12-28; built, with results in docs/crossplay-ranking-measurements.md
 
 Decisions marked **(user)** are what the user asked for or picked. Everything else is a
 proposal made while writing this up.
