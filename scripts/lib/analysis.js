@@ -65,7 +65,7 @@ export function opponentTurns(games, { lexicon, racks = 30, sample = sampleRack 
     const rng = createRng(positionSeed(board, known))
     const find = createReplyFinder(board, lexicon)
     let total = 0
-    for (let i = 0; i < racks; i++) total += find(sample(unseen, RACK_SIZE, rng))
+    for (let i = 0; i < racks; i++) total += find(sample(unseen, RACK_SIZE, rng))?.score ?? 0
     turns.push({ game: turn.game, index: turn.index, actual: countedScore(turn), expected: total / racks })
   }
   return { turns, skipped }

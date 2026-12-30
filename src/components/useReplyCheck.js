@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { checkKey, createChecker, needsCheck, pageAfter, shownMoves } from './replyCheck.js'
 
 const startWorker = () => new Worker(new URL('./replyWorker.js', import.meta.url), { type: 'module' })
@@ -24,8 +24,9 @@ function usePage() {
 
 // Checks the opponent's replies to `plays` (the first list) in the background while
 // `enabled`, and gives the list to show. `phase` is gamePhase's; `previewing` holds the
-// order. status: 'checking' until the checked list is on screen, then 'done'; 'idle' when
-// there is nothing to check or the check failed.
+// order. status: 'checking' until there is a result, 'held' while a preview keeps the old
+// order, 'done' once the list is sorted by it; 'idle' when there is nothing to check or the
+// check failed.
 export default function useReplyCheck({ board, rack, phase, plays, enabled, previewing }) {
   const key = checkKey(board, rack, phase)
   const [outcome, setOutcome] = useState({ key: null, result: null, visit: null }) // of the last check to end
@@ -44,11 +45,15 @@ export default function useReplyCheck({ board, rack, phase, plays, enabled, prev
   }, [toCheck, page.visit])
   useEffect(() => () => checkerRef.current.stop(), [])
 
-  const shown = shownMoves({
-    base: plays, result: outcome.result, resultKey: outcome.key, key, previewing, applied: appliedRef.current,
-  })
+  // Memoized so that the plays, and what is worked out from them, stay the same objects
+  // between renders. `applied` only changes along with the other inputs.
+  const applied = appliedRef.current
+  const shown = useMemo(
+    () => shownMoves({ base: plays, result: outcome.result, resultKey: outcome.key, key, previewing, applied }),
+    [plays, outcome, key, previewing, applied],
+  )
   useEffect(() => { appliedRef.current = shown.applied })
 
-  const waiting = toCheck !== null || (outcome.key === key && outcome.result !== null)
-  return { plays: shown.plays, status: shown.applied ? 'done' : waiting ? 'checking' : 'idle' }
+  const status = shown.applied ? 'done' : shown.held ? 'held' : toCheck !== null ? 'checking' : 'idle'
+  return { plays: shown.plays, status }
 }

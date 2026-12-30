@@ -59,27 +59,27 @@ const result = { plays: [{ word: 'B', reply: 40 }, { word: 'A', reply: 50 }], ra
 const arrived = { base, result, resultKey: 'k', key: 'k', previewing: false, applied: null }
 
 test('shownMoves: the first list until a result arrives, then the result', () => {
-  expect(shownMoves({ ...arrived, result: null, resultKey: null })).toEqual({ plays: base, applied: null })
-  expect(shownMoves(arrived)).toEqual({ plays: result.plays, applied: 'k' })
+  expect(shownMoves({ ...arrived, result: null, resultKey: null })).toEqual({ plays: base, applied: null, held: false })
+  expect(shownMoves(arrived)).toEqual({ plays: result.plays, applied: 'k', held: false })
 })
 
 test('shownMoves: a check that ended without a result leaves the first list', () => {
-  expect(shownMoves({ ...arrived, result: null })).toEqual({ plays: base, applied: null })
+  expect(shownMoves({ ...arrived, result: null })).toEqual({ plays: base, applied: null, held: false })
 })
 
-test('shownMoves: a preview holds the order until it closes', () => {
+test('shownMoves: a preview holds the order until it closes, but the replies come in', () => {
   const held = shownMoves({ ...arrived, previewing: true })
-  expect(held).toEqual({ plays: base, applied: null })
+  expect(held).toEqual({ plays: [{ word: 'A', reply: 50 }, { word: 'B', reply: 40 }], applied: null, held: true })
   expect(shownMoves({ ...arrived, applied: held.applied }).plays).toBe(result.plays)
 })
 
 test('shownMoves: a result on screen stays when a preview opens', () => {
-  expect(shownMoves({ ...arrived, previewing: true, applied: 'k' })).toEqual({ plays: result.plays, applied: 'k' })
+  expect(shownMoves({ ...arrived, previewing: true, applied: 'k' })).toEqual({ plays: result.plays, applied: 'k', held: false })
 })
 
 test("shownMoves: another position's result is never shown", () => {
   for (const previewing of [false, true]) {
-    expect(shownMoves({ ...arrived, key: 'other', previewing, applied: 'k' })).toEqual({ plays: base, applied: null })
+    expect(shownMoves({ ...arrived, key: 'other', previewing, applied: 'k' })).toEqual({ plays: base, applied: null, held: false })
   }
 })
 

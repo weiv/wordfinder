@@ -1,4 +1,4 @@
-import { useState, useEffect, useMemo, useRef } from 'react'
+import { Fragment, useState, useEffect, useMemo, useRef } from 'react'
 import { WORDS } from '../data/words'
 import {
   SIZE, RACK_SIZE, BLANK, createLexicon, replay, evaluatePlay, playFromPlacement,
@@ -14,6 +14,7 @@ import { shareOrDownload } from './exportFile.js'
 import CrossplayBoard from './CrossplayBoard'
 import ScrabbleTile from './ScrabbleTile'
 import useHoldRepeat from './useHoldRepeat'
+import MoveReasons from './MoveReasons'
 import useReplyCheck from './useReplyCheck'
 import { canCheck } from './replyCheck.js'
 import { moveTarget, targetStillValid } from './moveEdit.js'
@@ -24,8 +25,11 @@ const getLexicon = () => (lexiconCache ??= createLexicon(WORDS))
 
 const KB_ROWS = ['QWERTYUIOP', 'ASDFGHJKL', 'ZXCVBNM'].map(r => r.split(''))
 const MAX_SUGGESTIONS = 30
+const noLeave = () => 0
 
-const CHECK_LABELS = { idle: '', checking: ' · checking replies…', done: ' · replies checked' }
+const CHECK_LABELS = {
+  idle: '', checking: ' · checking replies…', held: ' · checked, close to sort', done: ' · replies checked',
+}
 
 const ERRORS = {
   'no-center': 'The first word must cover the centre square.',
@@ -248,11 +252,12 @@ export default function CrossplayHelper({ showHelp, resetRef }) {
 
   const phase = useMemo(() => gamePhase(game.moves), [game.moves])
   // On my final turn the tiles I keep count for nothing.
+  const leaveOf = phase.leaveCounts ? leaveValue : noLeave
   const suggestions = useMemo(
     () => (game.rack
-      ? rankMoves(generateMoves(board, game.rack, lexicon), MAX_SUGGESTIONS, phase.leaveCounts ? leaveValue : () => 0)
+      ? rankMoves(generateMoves(board, game.rack, lexicon), MAX_SUGGESTIONS, leaveOf)
       : []),
-    [board, game.rack, lexicon, phase],
+    [board, game.rack, lexicon, leaveOf],
   )
   const unseen = useMemo(() => unseenTiles(board, game.rack), [board, game.rack])
   const unseenTotal = Object.values(unseen).reduce((a, b) => a + b, 0)
@@ -265,6 +270,11 @@ export default function CrossplayHelper({ showHelp, resetRef }) {
       && canCheck({ rack: game.rack, bag, editing, plays: suggestions, overdrawn: tooMany }),
     previewing: suggestions.some(p => playKey(p) === selected),
   })
+  const repliesShown = checkStatus === 'done' || checkStatus === 'held'
+  const uncheckedNote = !phase.replyCounts ? 'They have no turn after this one, so there is no reply to weigh.'
+    : checkStatus === 'checking' ? 'Checking what they could play next…'
+    : game.rack.length < RACK_SIZE && bag > 0 ? 'Enter all 7 tiles to check what they could play next.'
+    : "Their replies weren't checked."
   const selectedPlay = bestMoves.find(p => playKey(p) === selected) ?? null
   // Close the preview when its play is no longer in the list.
   useEffect(() => { if (selected != null && !selectedPlay) setSelected(null) }, [selected, selectedPlay])
@@ -479,7 +489,8 @@ export default function CrossplayHelper({ showHelp, resetRef }) {
             <div className="text-xs text-gray-600 bg-gray-50 border border-gray-200 rounded p-2 space-y-1">
               <p><b>Log every move</b>, yours and your opponent's: tap the square where the word starts (tap it again to switch ▶ across / ▼ down), then type only the new letters — tiles already on the board are skipped. Press <b>?</b> before a letter to mark it as a blank.</p>
               <p>Optionally adjust the score with ▲▼ to what Crossplay showed (hold to repeat); if it differs from the app's score the move gets a ⚠ and the totals use Crossplay's number.</p>
-              <p><b>Your rack</b>: tap it and type your tiles (<b>?</b> = blank). The best plays appear below, ranked by score plus how good the tiles you keep are. With a full rack the app then checks what your opponent could do next, which takes a few seconds, and sorts the list again. <b>reply 44</b> means their best answer to that play averages 44 points; lower is better for you. Tap one to preview it, then <b>Play</b> to log it — then type the tiles you drew. Your rack is saved with each move, so type it <b>before</b> logging your play if you want to analyze the game later.</p>
+              <p><b>Your rack</b>: tap it and type your tiles (<b>?</b> = blank). The best plays appear below, ranked by score plus how good the tiles you keep are. With a full rack the app then checks what your opponent could do next, which takes a few seconds, and sorts the list again. <b>you</b> is what the play scores; <b>them</b> is what their best answer to it averages, so lower is better for you.</p>
+              <p><b>Why this play?</b> Tap one to see it on the board, with how it compares, what it is worth and where they would answer. Their racks are random draws from the tiles you haven't seen, and their reply counts at 80% because people miss plays. Totals within 2 points are about level: pick the one you like. <b>Play</b> logs it — then type the tiles you drew. Your rack is saved with each move, so type it <b>before</b> logging your play if you want to analyze the game later.</p>
               <p>Positions: across plays are row-then-column (<b>8H</b>), down plays column-then-row (<b>H8</b>). Underlined letters are blanks.</p>
               <p>Wrong player on a move? Open <b>Moves</b> and tap the name to switch it, or <b>⇄ Swap all</b> if every move is the wrong way round.</p>
               <p><b>Export</b> (under Saved) writes all your games to one file for analysis.</p>
@@ -618,11 +629,19 @@ export default function CrossplayHelper({ showHelp, resetRef }) {
           {/* Best moves */}
           {editing !== 'move' && game.rack && (
             <div className="flex flex-col">
-              <div className="text-xs font-semibold text-gray-500 px-1 pb-1">
-                Best moves{bestMoves.length === 0 ? ' — none found (swap?)' : CHECK_LABELS[checkStatus]}
+              <div className="flex items-end gap-2 text-xs font-semibold text-gray-500 px-2 pb-1">
+                <span className="flex-1 min-w-0">
+                  Best moves{bestMoves.length === 0 ? ' — none found (swap?)' : CHECK_LABELS[checkStatus]}
+                </span>
+                {repliesShown && <span className="w-9 text-right font-normal">them</span>}
+                {bestMoves.length > 0 && <span className="w-9 text-right">you</span>}
               </div>
               {bestMoves.map((p, i) => (
-                <div key={playKey(p)}
+                <Fragment key={playKey(p)}>
+                {checkStatus === 'done' && i > 0 && p.racks < bestMoves[i - 1].racks && (
+                  <div className="px-2 pt-2 pb-0.5 text-[10px] text-gray-400 border-b border-gray-200">Quick check only</div>
+                )}
+                <div
                   onClick={() => setSelected(selected === playKey(p) ? null : playKey(p))}
                   className={`flex items-center gap-2 px-2 py-1 text-sm rounded cursor-pointer ${selected === playKey(p) ? 'bg-amber-100' : i % 2 ? 'bg-gray-50' : ''}`}>
                   <Word word={p.word} />
@@ -630,13 +649,14 @@ export default function CrossplayHelper({ showHelp, resetRef }) {
                   {p.sweep && <span className="text-[10px] font-bold text-red-600">SWEEP</span>}
                   {/* takes only the room left over: long words cut it short first */}
                   <span className="flex-1 min-w-0 truncate text-right text-xs text-gray-400">{p.leave ? `keeps ${p.leave}` : ''}</span>
-                  {p.reply != null && <span className="flex-shrink-0 text-xs text-gray-400">reply {Math.round(p.reply)}</span>}
-                  <span className="w-8 text-right font-bold">{p.score}</span>
-                  {selected === playKey(p) && (
-                    <button onClick={e => { e.stopPropagation(); playSuggestion(p) }}
-                      className="px-2 h-6 rounded bg-wordle-green text-white text-xs font-bold">Play</button>
-                  )}
+                  {repliesShown && <span className="flex-shrink-0 w-9 text-right text-xs text-gray-500">{p.reply != null && `~${Math.round(p.reply)}`}</span>}
+                  <span className="flex-shrink-0 w-9 text-right font-bold">{p.score}</span>
                 </div>
+                {selected === playKey(p) && (
+                  <MoveReasons play={p} plays={bestMoves} board={board} leaveOf={leaveOf} leaveCounts={phase.leaveCounts}
+                    unchecked={uncheckedNote} onPlay={() => playSuggestion(p)} />
+                )}
+                </Fragment>
               ))}
             </div>
           )}

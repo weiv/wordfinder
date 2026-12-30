@@ -3,7 +3,7 @@
 This describes how the Crossplay tab chooses and orders the plays under **Best moves**:
 what it weighs, what it ignores, and where to change it. Code in `src/crossplay/`:
 `movegen.js` (finding plays), `ranking.js` (the first order), `simulate.js` (the opponent's
-replies) and `strategy.js` (the settings).
+replies), `explain.js` (the reasons shown) and `strategy.js` (the settings).
 
 ## Pipeline
 
@@ -21,7 +21,7 @@ rankMoves        ── equity = score + leaveValue(leave), keep the top 30
 simulateReplies  ── in a Web Worker, at most 6 seconds:
         │           value = score + leaveValue(leave) − 0.8 × averageReply
         ▼
-the same 30 plays, sorted again, each with its "reply …"
+the same 30 plays, sorted again, each with what "them" gets
 ```
 
 1. **Generate every legal play.** `generateMoves` (Appel–Jacobson with cross-checks) finds
@@ -35,14 +35,31 @@ the same 30 plays, sorted again, each with its "reply …"
    order.
 4. **Check the replies**, then sort the 30 again by value. See below.
 
-The list shows the **raw score**, not the equity or the value. So a play can sit above one
-with a higher score: it keeps better tiles, or gives the opponent less.
+The list shows the **raw score** (**you**) and the average reply (**them**), not the equity
+or the value. So a play can sit above one with a higher score: it keeps better tiles, or
+gives the opponent less. Tapping a play shows why.
+
+## Why a play is where it is
+
+Tapping a play opens `MoveReasons.jsx` under it (numbers from `explain.js`, words from
+`playReasons.js`):
+
+- **A comparison** with the top play, or with the next best if it is the top play. Values
+  less than 2 points apart are called **about level**: with 30 racks the difference between
+  two plays is typically about 1 point off (standard error), and up to 2.
+- **The sum:** score + kept tiles − 80% of the average reply. Each part is rounded to whole
+  points so that the sum adds up, so it can differ by a point from the value used to sort.
+- **Where they'd answer**, from the best reply of each simulated rack: the row or column
+  used most, a triple-word square that at least a fifth of the racks reach, how many replies
+  use or touch your new tiles (few means the spot was open anyway), and the highest reply.
+
+Plays below **Quick check only** met just 5 racks, so only their sum is shown.
 
 ## The opponent's reply
 
 `simulateReplies` deals the opponent racks from the tiles you haven't seen (not on the board
 or in your rack) and finds their highest-scoring reply to each play. The average is the
-**reply** shown in the list, and 0.8 of it comes off the play's value. A rack that can't
+**them** column in the list, and 0.8 of it comes off the play's value. A rack that can't
 play counts as 0.
 
 - **Why 0.8.** Real opponents miss things. In 24 saved games they scored 82% of their
@@ -68,8 +85,9 @@ without replies: `docs/crossplay-ranking-measurements.md`.
   suspend it while the 6 seconds run on. Coming back starts it again, and also retries a
   check that ended without a result. While the page stays on screen, one that ran out of
   time isn't retried. A finished check stays.
-- While a play is previewed the order holds, and the header keeps saying "checking
-  replies…". The list is sorted when the preview closes.
+- While a play is previewed the order holds, but its replies are filled in as soon as they
+  are known; the header then says "checked, close to sort". The list is sorted when the
+  preview closes.
 
 ## The last turn
 

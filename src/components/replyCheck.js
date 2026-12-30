@@ -32,12 +32,16 @@ export function needsCheck({ enabled, key, page, outcome }) {
   return outcome.key !== key || (outcome.result === null && outcome.visit !== page.visit)
 }
 
+const samePlay = (a, b) => a.word === b.word && a.row === b.row && a.col === b.col && a.dir === b.dir
+
 // The list to show: `base` until there is a result for this position. An open preview holds
-// the order, so that nothing moves under a finger about to tap Play. `applied` is the key of
-// the result on screen, or null; pass back what the last call returned.
+// the order, so that nothing moves under a finger about to tap Play, but the plays get
+// their replies at once (`held`). `applied` is the key of the result whose order is on
+// screen, or null; pass back what the last call returned.
 export function shownMoves({ base, result, resultKey, key, previewing, applied }) {
-  const show = result !== null && resultKey === key && (!previewing || applied === key)
-  return show ? { plays: result.plays, applied: key } : { plays: base, applied: null }
+  if (result === null || resultKey !== key) return { plays: base, applied: null, held: false }
+  if (!previewing || applied === key) return { plays: result.plays, applied: key, held: false }
+  return { plays: base.map(p => result.plays.find(r => samePlay(p, r)) ?? p), applied: null, held: true }
 }
 
 // Runs one check at a time in a worker, which is kept for the next check while idle.
