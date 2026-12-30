@@ -72,7 +72,8 @@ const better = (a, b) => b.value - a.value || b.score - a.score || compare(a.wor
 //   value = score + leaveOf(leave) - blockWeight x the opponent's average best reply.
 // Every play gets a few racks, then the best 10 get more; all plays face the same racks.
 // Returns { plays, racks }: the finalists best first, then the rest best first, each play
-// with its value, average reply and number of racks; `racks` is the finalists' number.
+// with its value, average reply, number of racks, and the best reply of each rack (`replies`,
+// null for a rack that can't play); `racks` is the finalists' number.
 // Returns null if the rack can't exist on this board, or if `deadline` (on the clock
 // `now`) passes before every play has had its first racks.
 // Racks with a blank are slow to search, so a run cut off by `deadline` is likelier to drop
@@ -85,11 +86,12 @@ export function simulateReplies({
   if (overdrawn(board, rack).length > 0) return null
   if (plays.length === 0) return { plays: [], racks: 0 }
 
-  const candidates = plays.map(play => ({ play, total: 0, racks: 0 }))
-  const evaluate = ({ play, total, racks }) => {
-    const reply = racks > 0 ? total / racks : 0
+  const candidates = plays.map(play => ({ play, replies: [] }))
+  const evaluate = ({ play, replies }) => {
+    const racks = replies.length
+    const reply = racks > 0 ? sum(replies.map(r => r?.score ?? 0)) / racks : 0
     const leave = phase.leaveCounts ? leaveOf(play.leave) : 0
-    return { ...play, value: play.score + leave - blockWeight * reply, reply, racks }
+    return { ...play, value: play.score + leave - blockWeight * reply, reply, racks, replies: replies.slice() }
   }
   const ranked = group => group
     .map(candidate => ({ candidate, result: evaluate(candidate) }))
@@ -112,7 +114,7 @@ export function simulateReplies({
         if (now() >= deadline) return false
         replies.push(c.find(dealt))
       }
-      group.forEach((c, k) => { c.total += replies[k]; c.racks++ })
+      group.forEach((c, k) => c.replies.push(replies[k]))
     }
     return true
   }
@@ -127,5 +129,5 @@ export function simulateReplies({
   const finalists = order.slice(0, FINALISTS).map(r => r.candidate)
   const rest = order.slice(FINALISTS).map(r => r.result)
   playRacks(finalists, SECOND_ROUND_RACKS)
-  return { plays: [...results(finalists), ...rest], racks: finalists[0].racks }
+  return { plays: [...results(finalists), ...rest], racks: finalists[0].replies.length }
 }

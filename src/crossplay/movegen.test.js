@@ -95,9 +95,12 @@ test("createReplyFinder matches generateMoves' best score", () => {
   for (const board of boards) {
     const find = createReplyFinder(board, fullLex) // one finder for every rack: no state may leak between calls
     for (const rack of racks) {
-      const best = generateMoves(board, rack, fullLex).reduce((m, p) => Math.max(m, p.score), 0)
-      expect(find(rack)).toBe(best)
+      const plays = generateMoves(board, rack, fullLex)
+      const best = plays.reduce((m, p) => Math.max(m, p.score), 0)
+      const found = find(rack)
+      expect(found?.score ?? 0).toBe(best)
+      if (found) expect(plays.map(key)).toContain(key(found)) // a real play, where it says
     }
-    for (const rack of racks) expect(find(rack)).toBe(find(rack)) // and repeat calls agree
+    for (const rack of racks) expect(find(rack)).toEqual(find(rack)) // and repeat calls agree
   }
 })

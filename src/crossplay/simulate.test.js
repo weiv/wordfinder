@@ -191,7 +191,7 @@ test('out of time: null in round one, only racks every finalist finished in roun
   const dealt = Array.from({ length: 7 }, () => sampleRack(unseen, 7, rng))
   for (const p of finalists) {
     const find = createReplyFinder(applyPlay(board, p), lexicon)
-    expect(p.reply).toBeCloseTo(dealt.reduce((sum, r) => sum + find(r), 0) / 7, 9)
+    expect(p.reply).toBeCloseTo(dealt.reduce((sum, r) => sum + find(r).score, 0) / 7, 9)
   }
 }, SLOW)
 
@@ -207,7 +207,7 @@ test('known opponent rack: one exact search per play', () => {
   expect(result.plays.length).toBe(plays.length)
   for (const p of result.plays) {
     expect(p.racks).toBe(1)
-    expect(p.reply).toBe(createReplyFinder(applyPlay(late, p), lexicon)(left))
+    expect(p.reply).toBe(createReplyFinder(applyPlay(late, p), lexicon)(left).score)
     expect(p.value).toBe(p.score - p.reply)
   }
   expect(result.plays.map(p => p.value)).toEqual(byValue(result.plays))
@@ -237,7 +237,7 @@ test('ties break by score, word, row, col, then dir', () => {
     play(10, '', 'ZED', 10, 11, 'down'),
   ]
   const order = plays => simulateReplies({ ...position, plays, phase: { replyCounts: false, leaveCounts: true }, leaveOf: l => (l === 'Q' ? -2 : 0) })
-    .plays.map(({ value, reply, racks, ...p }) => p)
+    .plays.map(({ value, reply, racks, replies, ...p }) => p)
   expect(order(expected)).toEqual(expected)
   expect(order([...expected].reverse())).toEqual(expected)
 })

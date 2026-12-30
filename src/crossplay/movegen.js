@@ -30,25 +30,18 @@ export function generateMoves(board, rack, lexicon) {
   for (const dir of directions(boardEmpty)) {
     const ctx = prepareDir(board, dir, lexicon, boardEmpty)
     searchDir(ctx, counts, lexicon, (l, start, end, placed) => {
-      let word = ''
-      let pi = 0
-      for (let p = start; p <= end; p++) {
-        const cell = ctx.get(l, p)
-        if (cell) word += cell.blank ? cell.letter.toLowerCase() : cell.letter
-        else word += placed[pi++].ch
-      }
       const tiles = placed.map(t => (t.ch === t.ch.toUpperCase() ? t.ch : BLANK)).join('')
       let leave = ''
       for (let c = 0; c < 26; c++) leave += String.fromCharCode(A + c).repeat(counts[c])
       leave += BLANK.repeat(counts[BLANK_IDX])
-      const pos = ctx.across ? { row: l, col: start } : { row: start, col: l }
-      results.push({ ...pos, dir, word, score: scorePlay(ctx, l, start, end, placed), sweep: placed.length === RACK_SIZE, tiles, leave })
+      results.push({ ...playAt(ctx, l, start, end, placed), score: scorePlay(ctx, l, start, end, placed), sweep: placed.length === RACK_SIZE, tiles, leave })
     })
   }
   return results
 }
 
-// The best score any legal play makes, for a series of racks on one board. The
+// The highest-scoring legal play (Play & { score }, or null if there is none; the first one
+// found on a tie), for a series of racks on one board. The
 // board-only preparation (cross-checks, anchors) is done once here; each call
 // then only searches. Every finder owns its tables, so finders never interfere.
 export function createReplyFinder(board, lexicon) {
@@ -56,15 +49,27 @@ export function createReplyFinder(board, lexicon) {
   const dirs = directions(boardEmpty).map(dir => prepareDir(board, dir, lexicon, boardEmpty))
   return rack => {
     const counts = countRack(rack)
-    let best = 0
+    let best = null
     for (const ctx of dirs) {
       searchDir(ctx, counts, lexicon, (l, start, end, placed) => {
         const score = scorePlay(ctx, l, start, end, placed)
-        if (score > best) best = score
+        if (!best || score > best.score) best = { ...playAt(ctx, l, start, end, placed), score }
       })
     }
     return best
   }
+}
+
+// The Play that lays `placed` on the empty squares of start..end.
+function playAt({ across, get }, l, start, end, placed) {
+  let word = ''
+  let pi = 0
+  for (let p = start; p <= end; p++) {
+    const cell = get(l, p)
+    if (cell) word += cell.blank ? cell.letter.toLowerCase() : cell.letter
+    else word += placed[pi++].ch
+  }
+  return across ? { row: l, col: start, dir: 'across', word } : { row: start, col: l, dir: 'down', word }
 }
 
 // Score of a play: `placed` are the rack tiles laid, in order, on the empty squares of
